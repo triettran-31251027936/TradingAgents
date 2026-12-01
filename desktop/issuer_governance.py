@@ -34,13 +34,19 @@ def load(ticker, asof, cache_dir, *, session=None):
     cutoff = date.fromisoformat(asof)
     if not doc or date.fromisoformat(doc["published"]) > cutoff:
         return None
+    verified_document(doc, cache_dir, session=session)
+    return {**doc, "status": "verified"}
+
+
+def verified_document(doc, cache_dir, *, session=None, max_bytes=MAX_BYTES):
+    """Check the PDF edition before using facts transcribed from its pages."""
     folder = Path(cache_dir) / "issuer-governance"
     folder.mkdir(parents=True, exist_ok=True)
     pdf = folder / (doc["sha256"] + ".pdf")
     if pdf.is_symlink():
         raise ValueError("Invalid issuer filing cache path")
-    if pdf.is_file() and pdf.stat().st_size <= MAX_BYTES and _matches(pdf.read_bytes(), doc):
-        return {**doc, "status": "verified"}
+    if pdf.is_file() and pdf.stat().st_size <= max_bytes and _matches(pdf.read_bytes(), doc):
+        return
     with (
         nullcontext(session) if session else requests.Session() as client,
         client.get(doc["url"], stream=True, timeout=(6, 15)) as response,
@@ -51,7 +57,7 @@ def load(ticker, asof, cache_dir, *, session=None):
         data = bytearray()
         for chunk in response.iter_content(65_536):
             data.extend(chunk)
-            if len(data) > MAX_BYTES:
+            if len(data) > max_bytes:
                 raise ValueError("Issuer filing exceeds the download limit")
     if not _matches(data, doc):
         raise ValueError("Issuer filing differs from the verified edition")
@@ -63,7 +69,6 @@ def load(ticker, asof, cache_dir, *, session=None):
             path.replace(pdf)
         finally:
             path.unlink(missing_ok=True)
-    return {**doc, "status": "verified"}
 
 
 def _matches(data, doc):

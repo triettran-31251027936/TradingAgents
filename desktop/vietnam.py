@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 52
+VERSION = 53
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1002,6 +1002,21 @@ def load(
         from desktop.applicability import apply_bank, missing as missing_metrics
 
         apply_bank(metrics, bank_proof)
+        if bank_proof and ticker == "BID":
+            from desktop.depreciation_notes import METRIC, load as load_depreciation
+
+            if metrics[METRIC]["value"] is None:
+                try:
+                    depreciation = load_depreciation(ticker, asof, cache_dir, book)
+                except (OSError, ValueError, requests.RequestException) as exc:
+                    warnings.append("BIDV depreciation disclosures: " + type(exc).__name__)
+                else:
+                    if depreciation:
+                        metrics[METRIC] = depreciation
+                        sources.extend(
+                            {**source, "status": "verified"}
+                            for source in depreciation["inputs"]
+                        )
         missing = missing_metrics(metrics)
         debt_notes = {}
         if not prices_only:
@@ -1467,6 +1482,8 @@ def capsule(bundle, *, compact=False):
         ]
         if k in bundle
     }
+    if "company_news" in bundle:
+        decoded["company_news"] = bundle["company_news"]
     if bundle.get("cash_dividends"):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):

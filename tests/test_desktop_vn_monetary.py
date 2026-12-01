@@ -169,3 +169,38 @@ def test_historical_briefing_requires_same_value_period_and_dated_witness(tmp_pa
     offline = Session(failed=True)
     assert m.load("2026-10-29", tmp_path, now=NOW, session=offline) == historical
     assert not offline.calls
+
+
+@pytest.mark.parametrize("difference", [False, True])
+def test_october_new_deposit_rate_requires_two_dated_matching_reports(tmp_path, difference):
+    november = datetime(2026, 12, 1, 17, tzinfo=NOW.tzinfo)
+
+    class Briefings(Session):
+        def get(self, url, **kwargs):
+            for i, (published, expected_url, selector) in enumerate(m.OCTOBER_DEPOSIT_BRIEFINGS):
+                if url != expected_url:
+                    continue
+                rate = "6,45" if i and difference else "6,44"
+                response = (
+                    f'<meta property="article:published_time" content="{published}T09:00:00+07:00">'
+                    f'<h1>NHNN</h1><div class="{selector[1:]}"><p>Đến ngày 10/10/2026, '
+                    f'lãi suất tiền gửi bình quân của các giao dịch phát sinh mới ở mức {rate}%/năm, '
+                    'tăng 1,21 điểm phần trăm so với cuối năm 2025.</p></div>'
+                )
+                return Response(url, response)
+            return super().get(url, **kwargs)
+
+    r = m.load("2026-12-01", tmp_path, now=november, session=Briefings())
+    fact = r["metrics"]["vn_new_deposit_rate"]
+    if difference:
+        assert fact["status"] == "stale" and fact["asof"] == "2026-09-20"
+    else:
+        assert fact["asof"] == "2026-10-10" and fact["published"] == "2026-10-31"
+        assert fact["status"] == "available" and fact["value"] == pytest.approx(0.0644)
+        assert fact["lag_days"] == 52 and fact["source_sha256"] != fact["corroborating_sha256"]
+        offline = Session(failed=True)
+        later = m.load("2026-12-15", tmp_path, now=november.replace(day=15), session=offline)
+        stale = later["metrics"]["vn_new_deposit_rate"]
+        assert stale["status"] == "stale" and stale["last_observation"] == {"asof": "2026-10-10", "value": fact["value"]}
+        assert stale["observed_at"] == fact["observed_at"]
+        assert not any(url in offline.calls for _, url, _ in m.OCTOBER_DEPOSIT_BRIEFINGS)

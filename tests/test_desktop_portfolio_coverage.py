@@ -184,3 +184,23 @@ def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path
     path.write_bytes(b"%PDF changed cache")
     with pytest.raises(ValueError, match="differs from the verified edition"):
         issuer_governance.load("BID", "2026-07-30", tmp_path, session=ReplacedPdf())
+
+def test_bid_depreciation_requires_published_sources_and_the_matching_financial_period(tmp_path, monkeypatch):
+    from desktop import depreciation_notes
+
+    observed = []
+    monkeypatch.setattr(
+        depreciation_notes, "verified_document", lambda source, *_args, **_kw: observed.append(source["sha256"])
+    )
+    book = {"income": {"quarters": [{"yearReport": 2026, "lengthReport": 3}]}}
+    assert depreciation_notes.load("BID", "2026-10-29", tmp_path, book) is None
+    assert depreciation_notes.load("VCB", "2026-10-30", tmp_path, book) is None
+    assert not observed
+    record = depreciation_notes.load("BID", "2026-10-30", tmp_path, book)
+    assert len(observed) == 3 and record["asof"] == "2026-09-30"
+    assert record["value"] == 1_396_525_000_000
+    assert len({r["period_end"] for r in record["inputs"]}) == 3
+    assert "direct cash-flow statement does not report" in record["formula"]
+    book["income"]["quarters"][0]["lengthReport"] = 4
+    assert depreciation_notes.load("BID", "2027-01-30", tmp_path, book) is None
+    assert len(observed) == 3

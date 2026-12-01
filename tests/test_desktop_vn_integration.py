@@ -584,6 +584,9 @@ def test_news_prompt_keeps_full_tool_response_and_removes_only_identical_snapsho
     q = bundle()
     q["analysis_date"] = day
     q["market_news"] = {"records": [exact, changed, untouched], "status": "available"}
+    company = {"title": "Original company headline", "published": day}
+    q["news"] = [company]
+    q["news_coverage"] = {"status": "available", "end_date": day}
     data = {"upstream": "International original", "vneconomy_rss": {
         "requested_dates": ["2026-11-03", day],
         "records": [exact, {**changed, "excerpt": "Changed tool excerpt"}],
@@ -601,6 +604,20 @@ def test_news_prompt_keeps_full_tool_response_and_removes_only_identical_snapsho
         assert exact["excerpt"] in runtime.prompt([msg], role)[0].content
     failed = msg.model_copy(update={"status": "error"})
     assert exact["excerpt"] in runtime.prompt([failed], "News Analyst")[0].content
+
+    initial = runtime.prompt([], "News Analyst")[0].content
+    assert company["title"] in initial and exact["excerpt"] in initial
+    company_result = ToolMessage(
+        name="get_news", tool_call_id="company",
+        content=json.dumps({"snapshot_coverage": q["news_coverage"], "items": [company]}),
+    )
+    system, output = runtime.prompt([company_result], "News Analyst")
+    result, _ = json.JSONDecoder().raw_decode("{" + system.content.split("\n{", 1)[1])
+    assert company["title"] not in system.content and output == company_result
+    assert result["company_news"] == {"items": [], "items_in_get_news": 1}
+    assert company["title"] in runtime.prompt(
+        [company_result.model_copy(update={"status": "error"})], "News Analyst"
+    )[0].content
 
 
 def test_fifty_two_week_extrema_require_coverage_and_exclude_older_bars():
