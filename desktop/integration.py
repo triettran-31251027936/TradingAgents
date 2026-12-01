@@ -39,6 +39,7 @@ def prepare(
     book = None
     # This key belongs to one prepared run, never to persistent user settings.
     graph.config.pop("desktop_paper_context_fingerprint", None)
+    graph.config.pop("desktop_portfolio_coverage_version", None)
     if cfg.get("desktop_vietnam", {}).get("enabled") and vietnam.is_vietnam(ticker):
         emit(
             "progress",
@@ -64,6 +65,7 @@ def prepare(
             **dict.fromkeys(VN_METHODS, "vietnam"),
         }
         graph.config["desktop_quant_fingerprint"] = quant["fingerprint"]
+        graph.config["desktop_portfolio_coverage_version"] = vietnam.PORTFOLIO_COVERAGE_VERSION
         # Resolve once from the same verified instrument, without a Yahoo request.
         from tradingagents.agents.context import build_instrument_context
 
@@ -141,6 +143,7 @@ def report_publication(folder, store):
 def artifacts(folder, quant, runtime, usage, store, report_id):
     result = {}
     if quant:
+        result["buy_coverage"] = vietnam.portfolio_buy_coverage(quant)
         vietnam.write_json(folder / "quantitative.json", quant)
         result["quantitative"] = {
             "ticker": quant["ticker"],
@@ -191,7 +194,13 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
         if runtime.decision:
             result["decision"] = runtime.decision
             vietnam.write_json(folder / "decision.json", runtime.decision)
-            if store:
+            coverage = result.get("buy_coverage")
+            if coverage and not coverage["meets_minimum"] and runtime.decision["execution"]["action"] != "Sell":
+                result["paper_proposal"] = {
+                    "status": "BLOCKED",
+                    "reason": "Không đủ dữ liệu để xét mua: " + "; ".join(coverage["missing"]),
+                }
+            elif store:
                 if blocking:
                     result["paper_proposal"] = {
                         "status": "BLOCKED",
@@ -240,6 +249,16 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
         text += "### Backtest · phân tích hồi cứu\n\n" + cell(evaluation["scope"]) + "\n\n"
     if q:
         text += f"Ticker: {q['ticker']} · latest completed quote: {q['quote_date']}\n\n"
+        coverage = result.get("buy_coverage")
+        if coverage:
+            text += "### Dữ liệu tối thiểu để xét mua\n\n"
+            text += cell(coverage["scope"]) + "\n\n"
+            text += (
+                "Đạt yêu cầu dữ liệu tối thiểu.\n\n"
+                if coverage["meets_minimum"]
+                else "Không đủ dữ liệu để xét mua.\n\n"
+                + "\n".join("- " + cell(gap) for gap in coverage["missing"]) + "\n\n"
+            )
         profile = q.get("company_profile") or {}
         if profile.get("status") == "available":
             text += "### Issuer profile observed " + cell(profile.get("observed_at")) + "\n\n"

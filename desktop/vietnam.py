@@ -29,8 +29,15 @@ from tradingagents.dataflows.errors import NoMarketDataError
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 CHART = "https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart"
+SYMBOL_DIRECTORY = "https://trading.vietcap.com.vn/api/price/symbols/getAll"
+VIETCAP_HEADERS = {
+    "User-Agent": "TradingAgents-Research/0.8",
+    "Accept": "application/json",
+    "Referer": "https://trading.vietcap.com.vn/",
+}
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
 VERSION = 48
+PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
 
@@ -44,6 +51,36 @@ def symbol(value):
 
 def is_vietnam(ticker):
     return str(ticker).upper().endswith(".VN")
+
+
+def listed_symbols(cache_dir, *, fetch=None):
+    path = Path(cache_dir) / "vietnam" / "symbols.json"
+    data = None
+    try:
+        if path.is_file() and not path.is_symlink() and time.time() - path.stat().st_mtime < 86400:
+            data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+
+    def rows(payload):
+        listing = payload.get("data") if isinstance(payload, dict) else payload
+        if isinstance(listing, list):
+            return [row for row in listing if isinstance(row, dict) and isinstance(row.get("symbol"), str)]
+        return []
+
+    cached = rows(data)
+    if cached:
+        return cached
+    if fetch is None:
+        with requests.Session() as session:
+            session.headers.update(VIETCAP_HEADERS)
+            data = _request(session, SYMBOL_DIRECTORY)
+    else:
+        data = fetch("symbols", SYMBOL_DIRECTORY)
+    listing = rows(data)
+    if listing:
+        write_json(path, data)
+    return listing
 
 
 def digest(value):
@@ -149,6 +186,70 @@ def _published(row, asof):
         return date.fromisoformat(published[:10]) <= date.fromisoformat(asof)
     except ValueError:
         return False
+
+
+def portfolio_buy_coverage(bundle):
+    """Minimum observable inputs for a new allocation, checked independently of model output."""
+    day = bundle["analysis_date"]
+    metrics = bundle.get("metrics", {})
+    market = (
+        "close", "adv20", "rsi", "macd", "volatility20_annual", "historical_var95_1d",
+    )
+    missing = [
+        f"Thị trường: thiếu {name}"
+        for name in market
+        if _number(metrics.get(name, {}).get("value")) is None
+    ]
+    if not bundle.get("prices"):
+        missing.append("Thị trường: không có nến OHLCV hoàn tất")
+    for key, name in (
+        ("income", "kết quả kinh doanh"),
+        ("balance", "bảng cân đối"),
+        ("cash", "lưu chuyển tiền tệ"),
+    ):
+        section = bundle.get("statements", {}).get(key, {})
+        if not any(
+            _published(row, day)
+            and any(_number(row.get(field)) is not None for field in section.get("fields", ()))
+            for period in ("quarters", "years")
+            for row in section.get(period, ())
+        ):
+            missing.append(f"BCTC: thiếu {name} có ngày công bố và số liệu")
+    news = bundle.get("news_coverage") or {}
+    if not (
+        news.get("start_date", "") <= day == news.get("end_date")
+        and news.get("start_date")
+        and news.get("pages_received", 0) > 0
+        and (
+            news.get("status") in {"available", "partial"} and news.get("items_retained", 0) > 0
+            or news.get("status") == "empty_sample"
+            and news.get("provider_last_page_reached") is True
+        )
+    ):
+        missing.append("Tin doanh nghiệp: chưa xác minh được mẫu nguồn có kỳ bao phủ")
+    insider = bundle.get("insider_dealings") or {}
+    observed = (insider.get("first_observed_at") or "")[:10]
+    insider_start = (date.fromisoformat(day) - timedelta(days=365)).isoformat()
+    recent_announcements = sum(
+        insider_start <= (row.get("source_announcement_date") or "") <= day
+        for row in insider.get("records", ())
+    )
+    if not (
+        insider.get("asof") == day
+        and observed and observed <= day
+        and insider.get("source_url")
+        and insider.get("status") == "available"
+        and insider.get("retrieved_count") is not None
+        and insider.get("retrieved_count") == insider.get("source_total")
+        and recent_announcements > 0
+    ):
+        missing.append("Nội bộ: chưa xác minh được mẫu thông báo gần đây trong cửa sổ 365 ngày")
+    return {
+        "meets_minimum": not missing,
+        "missing": missing,
+        "insider_window": {"start": insider_start, "end": day, "announcements_in_sample": recent_announcements},
+        "scope": "Kiểm tra dữ liệu tối thiểu cho đề xuất mua. Tin và dữ liệu nội bộ vẫn là các mẫu có giới hạn.",
+    }
 
 
 def normalize_news(raw, start, end, url):
@@ -631,13 +732,7 @@ def load(
             if not crossed_close:
                 return cached
         session = session or requests.Session()
-        session.headers.update(
-            {
-                "User-Agent": "TradingAgents-Research/0.8",
-                "Accept": "application/json",
-                "Referer": "https://trading.vietcap.com.vn/",
-            }
-        )
+        session.headers.update(VIETCAP_HEADERS)
         end = datetime.combine(date.fromisoformat(asof), day_time(23, 59, 59), TZ)
         cutoff = min(end, datetime.now(TZ))
         raw = {}
@@ -699,22 +794,8 @@ def load(
         prices = analysis_history(prices, asof, prices_only)
 
         check_freshness(prices, ticker + ".VN", asof)
-        universe_path = folder / "symbols.json"
-        universe = (
-            json.loads(universe_path.read_text())
-            if universe_path.is_file()
-            and not universe_path.is_symlink()
-            and time.time() - universe_path.stat().st_mtime < 86400
-            else fetch("symbols", "https://trading.vietcap.com.vn/api/price/symbols/getAll")
-        )
-        if universe:
-            write_json(universe_path, universe)
-        listing = universe.get("data", []) if isinstance(universe, dict) else universe
-        instrument = (
-            next((r for r in listing if r.get("symbol") == ticker), {})
-            if isinstance(listing, list)
-            else {}
-        )
+        listing = listed_symbols(cache_dir, fetch=fetch)
+        instrument = next((r for r in listing if r["symbol"] == ticker), {})
         exchange = instrument.get("board") or instrument.get("exchange")
         exchange = {"HSX": "HOSE"}.get(exchange, exchange)
         price_basis = {}
@@ -1485,8 +1566,8 @@ def vendor_scope(bundle, cache_dir=None):
         )
 
     def global_news(asof, look_back_days=None, limit=None):
-        from tradingagents.dataflows.config import get_config, run_config
         from desktop.market_news_vietnam import tool
+        from tradingagents.dataflows.config import get_config, run_config
 
         config = get_config()
         days = config["global_news_lookback_days"] if look_back_days is None else look_back_days

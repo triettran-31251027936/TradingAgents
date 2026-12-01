@@ -201,13 +201,55 @@ def history(cfg):
     return items
 
 
-def inputs(payload):
+def desktop_symbols(values, asset, cfg):
+    from tradingagents.dataflows.symbols import safe_ticker_component
+
+    names = [str(value).strip().upper() for value in values]
+    known_vietnam = set()
+    local = (
+        asset == "stock"
+        and cfg
+        and cfg.get("desktop_vietnam", {}).get("enabled")
+        and any(re.fullmatch(r"[A-Z][A-Z0-9]{2}", name) for name in names)
+    )
+    if local:
+        import requests
+
+        from desktop.vietnam import listed_symbols
+
+        directory_error = "Không xác minh được danh sách niêm yết Việt Nam. Nhập VCB.VN cho mã Việt Nam hoặc US:VCB để chọn thị trường Mỹ."
+        try:
+            listing = listed_symbols(cfg["data_cache_dir"])
+        except (requests.RequestException, OSError, ValueError) as exc:
+            raise ValueError(directory_error) from exc
+        if not listing:
+            raise ValueError(directory_error)
+        known_vietnam = {
+            row["symbol"] for row in listing
+            if row.get("type") == "STOCK" and row.get("board") in {"HSX", "HOSE", "HNX", "UPCOM"}
+        }
+    resolved = []
+    for name in names:
+        if name.startswith("US:"):
+            name = name[3:]
+            if asset != "stock" or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", name) or name.endswith(".VN"):
+                raise ValueError("Mã cổ phiếu Mỹ không hợp lệ.")
+        elif name in known_vietnam:
+            name += ".VN"
+        elif local and re.fullmatch(r"[A-Z][A-Z0-9]{2}", name):
+            raise ValueError(
+                f"Không tìm thấy {name} trong danh sách cổ phiếu Việt Nam của Vietcap. "
+                "Kiểm tra lại ký hiệu hoặc dùng US: trước mã nếu bạn chọn thị trường Mỹ."
+            )
+        safe_ticker_component(name)
+        resolved.append(name)
+    return resolved
+
+
+def inputs(payload, cfg=None):
     from tradingagents.portfolio import PortfolioContext
 
     ticker = str(payload.get("ticker", "")).strip().upper()
-    from tradingagents.dataflows.symbols import safe_ticker_component
-
-    safe_ticker_component(ticker)
     chosen = payload.get("analysts")
     if chosen is None:
         chosen = ["market", "social", "news", "fundamentals"]
@@ -228,6 +270,19 @@ def inputs(payload):
         raise ValueError("Cần chọn ít nhất một analyst.")
     book = payload.get("portfolio")
     portfolio = PortfolioContext.model_validate(book) if book is not None else None
+    if asset == "stock" and portfolio and (portfolio.currency or "").upper() == "VND":
+        positions = portfolio.positions
+        ticker, *holdings = desktop_symbols([ticker, *(p.ticker for p in positions)], asset, cfg)
+        portfolio = portfolio.model_copy(
+            update={
+                "positions": [
+                    p.model_copy(update={"ticker": name})
+                    for p, name in zip(positions, holdings, strict=True)
+                ]
+            }
+        )
+    else:
+        ticker, = desktop_symbols([ticker], asset, cfg)
     return ticker, chosen, asset, portfolio
 
 
@@ -318,7 +373,7 @@ def callback():
     return Progress()
 
 
-def _analysis_request(payload):
+def _analysis_request(payload, cfg=None):
     from tradingagents.graph.trading_graph import _validate_trade_date
 
     options = {
@@ -328,16 +383,19 @@ def _analysis_request(payload):
     for name, value in options.items():
         if type(value) is not bool:
             raise ValueError(f"{name} phải là boolean.")
-    ticker, chosen, asset, portfolio = inputs(payload)
     trade_date = _validate_trade_date(payload.get("date", date.today().isoformat()))
+    ticker, chosen, asset, portfolio = inputs(payload, cfg)
     return options, ticker, chosen, asset, portfolio, trade_date
 
 
 def analyze(payload, cfg):
     from desktop.publication_recovery import identity, request_lock
 
-    request = _analysis_request(payload)
+    request = _analysis_request(payload, cfg)
     options, ticker, chosen, asset, portfolio, day = request
+    supplied = str(payload.get("ticker", "")).strip().upper()
+    if ticker != supplied and ticker.endswith(".VN"):
+        emit("progress", {"message": f"Đã xác minh {supplied} là mã Việt Nam ({ticker})."})
     key = identity(cfg, ticker, day, chosen, asset, portfolio, options)
     with request_lock(cfg, key):
         return _analyze(request, cfg, key)
@@ -776,7 +834,8 @@ def dispatch(action, payload):
         names = [x.strip().upper() for x in str(payload.get("tickers", "")).split(",") if x.strip()]
         if not names:
             raise ValueError("Cần nhập mã cổ phiếu.")
-        _, chosen, asset, portfolio = inputs({**payload, "ticker": names[0]})
+        _, chosen, asset, portfolio = inputs({**payload, "ticker": names[0]}, cfg)
+        names = list(dict.fromkeys(desktop_symbols(names, asset, cfg)))
         dates = iter_grid(payload["start"], payload["end"], int(payload.get("every", 7)))
 
         def progress(done, total, ticker, day):
@@ -809,7 +868,7 @@ def dispatch(action, payload):
         all_tickers = payload.get("all", False)
         if type(all_tickers) is not bool:
             raise ValueError("all phải là boolean.")
-        ticker = None if all_tickers else inputs(payload)[0]
+        ticker = None if all_tickers else inputs(payload, cfg)[0]
         handler = callback()
         graph = TradingAgentsGraph(config=cfg, callbacks=[handler])
         from desktop.model_routing import apply_role_models

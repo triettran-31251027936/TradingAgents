@@ -1,0 +1,149 @@
+import json
+
+import pytest
+from langchain_core.messages import HumanMessage
+
+from desktop import bridge, integration, vietnam
+from desktop.runtime_models import ExecutablePortfolioDecision, Runtime, TokenUsage
+
+
+def test_bare_vietnamese_watchlist_and_vnd_positions_share_canonical_symbols(tmp_path):
+    directory = tmp_path / "vietnam" / "symbols.json"
+    vietnam.write_json(
+        directory,
+        {
+            "data": [
+                {"symbol": symbol, "type": "STOCK", "board": "HSX"}
+                for symbol in ("VCB", "BID", "VHM", "VIC")
+            ]
+        },
+    )
+    cfg = {"desktop_vietnam": {"enabled": True}, "data_cache_dir": str(tmp_path)}
+    assert bridge.desktop_symbols(
+        ["VCB", "BID.VN", "VHM", "VIC", "US:VIC", "US:SPY"], "stock", cfg
+    ) == ["VCB.VN", "BID.VN", "VHM.VN", "VIC.VN", "VIC", "SPY"]
+    ticker, _, _, portfolio = bridge.inputs(
+        {
+            "ticker": " VCB ",
+            "portfolio": {
+                "currency": "VND",
+                "positions": [
+                    {"ticker": "vcb", "quantity": 10},
+                    {"ticker": "VHM.VN", "quantity": 20},
+                ],
+            },
+        },
+        cfg,
+    )
+    assert ticker == "VCB.VN"
+    assert portfolio.position_in(ticker).quantity == 10
+    assert [p.ticker for p in portfolio.positions] == ["VCB.VN", "VHM.VN"]
+    with pytest.raises(ValueError, match="Không tìm thấy VCD"):
+        bridge.inputs({"ticker": "VCD"}, cfg)
+
+
+def test_unavailable_directory_does_not_route_a_bare_ticker_to_another_market(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(vietnam, "listed_symbols", lambda *args, **kwargs: [])
+    cfg = {"desktop_vietnam": {"enabled": True}, "data_cache_dir": str(tmp_path)}
+    with pytest.raises(ValueError, match="Không xác minh được danh sách niêm yết"):
+        bridge.inputs({"ticker": "VCB"}, cfg)
+    assert bridge.inputs({"ticker": "VCB.VN"}, cfg)[0] == "VCB.VN"
+    assert bridge.inputs({"ticker": "US:SPY"}, cfg)[0] == "SPY"
+
+
+def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_path):
+    day = "2026-12-01"
+    evidence = {
+        "ticker": "VCB.VN",
+        "analysis_date": day,
+        "fingerprint": "synthetic",
+        "prices": [{"date": day}],
+        "metrics": {
+            name: {"value": 1}
+            for name in (
+                "close",
+                "adv20",
+                "rsi",
+                "macd",
+                "volatility20_annual",
+                "historical_var95_1d",
+            )
+        },
+        "missing": [],
+        "warnings": [],
+        "basis": [],
+        "sources": [],
+        "statements": {
+            kind: {
+                "fields": {"a": "value"},
+                "quarters": [
+                    {"publicDate": "2026-12-02", "a": 1},  # after cutoff
+                ],
+            }
+            for kind in ("income", "balance", "cash")
+        },
+        "news_coverage": {"status": "unavailable", "start_date": "2026-11-24", "end_date": day},
+        "insider_dealings": {"status": "available", "asof": day, "first_observed_at": "2026-12-02"},
+    }
+    decision = ExecutablePortfolioDecision.model_validate(
+        {
+            "rating": "Buy",
+            "executive_summary": "Buy",
+            "investment_thesis": "Synthetic",
+            "execution": {
+                "action": "Buy",
+                "quantity": 1,
+                "limit_price": 50000,
+                "rationale": "Synthetic",
+                "data_gaps": [],
+            },
+        }
+    )
+    runtime = Runtime({"data_cache_dir": str(tmp_path)}, quant=evidence)
+    messages = [
+        HumanMessage(
+            content=json.dumps(
+                {
+                    "metrics": evidence["metrics"],
+                    "fingerprint": evidence["fingerprint"],
+                }
+            )
+        )
+    ]
+    effective = runtime._capture("Portfolio Manager", decision, value=messages)
+    assert effective.rating == "Hold"
+    assert effective.execution.model_dump()["action"] == "Hold"
+    assert len(effective.execution.data_gaps) == 5
+
+    class UnreachableStore:
+        def proposal(self, *args, **kwargs):
+            pytest.fail("A data-blocked report reached order creation")
+
+    result = integration.artifacts(
+        tmp_path, evidence, runtime, TokenUsage(), UnreachableStore(), "test"
+    )
+    assert not result["buy_coverage"]["meets_minimum"]
+    assert result["paper_proposal"]["status"] == "BLOCKED"
+    assert "Không đủ dữ liệu" in result["paper_proposal"]["reason"]
+    assert json.loads((tmp_path / "decision.json").read_text())["execution"]["quantity"] == 0
+
+    for section in evidence["statements"].values():
+        section["quarters"][0]["publicDate"] = "2026-11-01"
+    evidence["news_coverage"].update(
+        status="empty_sample",
+        pages_received=1,
+        provider_last_page_reached=True,
+    )
+    evidence["insider_dealings"].update(
+        first_observed_at="2026-12-01T08:00:00+07:00",
+        source_url="https://example.test/",
+        retrieved_count=1,
+        source_total=1,
+        records=[{"source_announcement_date": "2024-01-10"}],
+    )
+    assert not vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
+    evidence["insider_dealings"]["records"][0]["source_announcement_date"] = "2026-11-30"
+    assert vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
+    assert runtime._capture("Portfolio Manager", decision, value=messages).execution.action == "Buy"

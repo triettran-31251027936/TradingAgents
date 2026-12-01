@@ -41,6 +41,10 @@ def identity(cfg, ticker, day, chosen, asset, portfolio, _options):
     return vietnam.digest(
         {
             "version": 1,
+            **(
+                {"portfolio_coverage": vietnam.PORTFOLIO_COVERAGE_VERSION}
+                if vietnam.is_vietnam(ticker) else {}
+            ),
             "config": cfg,
             "ticker": ticker,
             "date": day,
