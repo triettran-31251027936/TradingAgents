@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 53
+VERSION = 54
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -249,10 +249,22 @@ def portfolio_buy_coverage(bundle):
             missing[-1] += (
                 f". Hồ sơ doanh nghiệp chỉ xác nhận từ {issuer['period_start']} đến {issuer['period_end']}"
             )
+    index = insider.get("issuer_disclosure_index") or {}
     return {
         "meets_minimum": not missing,
         "missing": missing,
-        "insider_window": {"start": insider_start, "end": day, "announcements_in_sample": recent_announcements},
+        "insider_window": {
+            "start": insider_start,
+            "end": day,
+            "announcements_in_sample": recent_announcements,
+            **({"issuer_index": {
+                "status": index.get("status"),
+                "publication_titles_reviewed": index.get("window_record_count"),
+                "candidate_notice_count": index.get("candidate_notice_count"),
+                "newest_eligible_publication": index.get("newest_eligible_publication"),
+                "observed_at": index.get("observed_at"),
+            }} if index else {}),
+        },
         "scope": "Kiểm tra dữ liệu tối thiểu cho đề xuất mua. Tin và dữ liệu nội bộ vẫn là các mẫu có giới hạn.",
     }
 
@@ -1202,6 +1214,18 @@ def load(
                         "published": issuer_coverage["published"],
                         "status": "verified",
                     })
+            if ticker == "BID":
+                from desktop import issuer_disclosures
+
+                index = issuer_disclosures.load(ticker, asof, cache_dir)
+                insider_dealings["issuer_disclosure_index"] = index
+                sources.append({
+                    "name": "Danh mục công bố chính thức · BIDV",
+                    "url": index["source_url"],
+                    "sha256": index.get("source_sha256"),
+                    "observed_at": index.get("observed_at"),
+                    "status": index["status"],
+                })
             warnings.extend(transfers["warnings"])
             sources.extend(
                 {

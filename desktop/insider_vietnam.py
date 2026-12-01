@@ -757,10 +757,15 @@ def metrics(bundle):
     return output
 
 
-def summary(bundle):
-    return {
+def summary(bundle, *, full=False):
+    from desktop.issuer_disclosures import summary as index_summary
+
+    result = {
         key: value for key, value in bundle.items() if key not in ("records", "page_hashes")
-    } | {
+    }
+    if result.get("issuer_disclosure_index"):
+        result["issuer_disclosure_index"] = index_summary(result["issuer_disclosure_index"], full=full)
+    return result | {
         "record_count": len(bundle.get("records", [])),
         "undated_result_count": sum(
             r["stage"] == "undated_result" for r in bundle.get("records", [])
@@ -780,7 +785,7 @@ def tool(bundle, ticker, asof):
     output = io.StringIO()
     output.write(
         json.dumps(
-            {key: value for key, value in summary(bundle).items() if key != "recent_examples"},
+            {key: value for key, value in summary(bundle, full=True).items() if key != "recent_examples"},
             ensure_ascii=False,
         )
         + "\n"

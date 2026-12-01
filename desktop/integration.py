@@ -404,6 +404,26 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"mục {cell(issuer['section'])}, trang PDF {issuer['pdf_page']}. "
                     f"[Hồ sơ gốc]({issuer['url']})\n\n"
                 )
+            index = insider.get("issuer_disclosure_index") or {}
+            if index.get("status") in {"observed", "partial", "cached_source_error"}:
+                text += (
+                    f"Danh mục BIDV quan sát lúc {cell(index['observed_at'])} có "
+                    f"{index['window_record_count']} công bố trong kỳ "
+                    f"{cell(index['window_start'])} đến {cell(index['window_end'])}. "
+                    f"Ngày công bố mới nhất trong danh mục là {cell(index['newest_eligible_publication'])}. "
+                    f"Có {index['candidate_notice_count']} tiêu đề cần xem xét liên quan đến giao dịch "
+                    f"cổ phiếu và {index['related_party_title_count']} tiêu đề giao dịch với bên liên quan. "
+                    "Kết quả dựa trên tiêu đề trong danh mục công khai. "
+                    f"[Danh mục BIDV]({index['source_url']})\n\n"
+                )
+                if index.get("reason"):
+                    text += f"Trạng thái nguồn: {cell(index['status'])} · {cell(index['reason'])}.\n\n"
+                for row in index["candidate_notices"]:
+                    text += f"- [{cell(row['title'])}]({row['url']}) · {row['published']}\n"
+                if index["candidate_notices"]:
+                    text += "\n"
+            elif index:
+                text += f"Danh mục BIDV: {cell(index.get('status'))} · {cell(index.get('reason'))}.\n\n"
             text += "| Cá nhân / tổ chức | Vai trò | Phương thức / ghi chú | Công bố ban đầu | Kỳ đăng ký | Mua / bán đăng ký | Ngày kết thúc kết quả | Mua / bán báo cáo | Cảnh báo |\n|---|---|---|---|---|---:|---|---:|---|\n"
             for row in rows:
                 values = (
