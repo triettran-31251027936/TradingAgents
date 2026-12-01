@@ -120,3 +120,36 @@ def test_stock_dividend_rebases_only_when_registered_change_matches_notice():
         assert trailing_yield({**data, "stock_rights": corrupt}, registry, {"verified": True}, close)["value"] is None
     transition_cash = {**cash, "record_date": "2026-08-10"}
     assert trailing_yield({**data, "records": [cash, transition_cash]}, registry, {"verified": True}, close)["value"] is None
+
+
+def test_proportional_capitalization_requires_explicit_rounding_and_register_match():
+    from desktop.cash_dividends import rebase_entitlements
+
+    raw = NOTICE.replace(
+        "Chi trả cổ tức bằng tiền",
+        "Phát hành cổ phiếu để tăng vốn cổ phần từ nguồn vốn chủ sở hữu",
+    ).replace(
+        "Tỷ lệ thực hiện: 60%/cổ phiếu (01 cổ phiếu được nhận 6.000 đồng)",
+        "Tỷ lệ thực hiện: 100:6,8433 (cổ phiếu). Làm tròn xuống đến hàng đơn vị, phần lẻ bị hủy bỏ.",
+    )
+    notice = parse_notice(
+        raw, "VHM", "VN000000VHM0", date(2026, 6, 30), datetime(2026, 10, 1, tzinfo=TZ), stock=True,
+    )
+    assert notice["issued"] / notice["held"] == pytest.approx(0.068433)
+    event = {
+        "date": "2026-07-25", "change": 498_164_263,
+        "reason": "Phát hành cổ phiếu để tăng vốn điều lệ từ nguồn vốn chủ sở hữu",
+    }
+    registry = {"registration_history": [event], "registered_shares": 7_778_229_473}
+    balance = {"notice_registration_change": event, "notice_published": "2026-07-27T10:00:00+07:00"}
+    rows = [{"record_date": "2026-06-25", "cash_vnd_per_eligible_share": 450}]
+    rights = {"records": [notice], "balance_notice": balance}
+    amount, factor = rebase_entitlements(rows, registry, rights, "2026-10-01")
+    assert factor == pytest.approx(7_280_065_210 / 7_778_229_473)
+    assert amount == pytest.approx(450 * factor)
+    for wrong_notice in (
+        {**notice, "fractional_round_down": False},
+        {**notice, "issued": 60_000},
+    ):
+        with pytest.raises(ValueError, match="ratio"):
+            rebase_entitlements(rows, registry, {**rights, "records": [wrong_notice]}, "2026-10-01")

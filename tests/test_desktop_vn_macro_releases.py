@@ -4,10 +4,30 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+import requests
 
 from desktop import macro_releases as m
 
 NOW = datetime(2026, 10, 30, 12, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
+
+
+def test_quarterly_release_fallback_respects_verified_edition_and_original_units(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+
+    class Offline:
+        headers = {}
+
+        def get(self, *args, **kwargs):
+            raise requests.ConnectionError("offline")
+
+    original = m.load("2026-10-11", tmp_path, now=NOW, session=Offline())
+    assert original["metrics"]["vn_release_gdp_yoy"]["value"] == pytest.approx(0.0995)
+    assert original["metrics"]["vn_release_labor_force"]["value"] is None
+    revised = m.load("2026-10-12", tmp_path, now=NOW, session=Offline())
+    labor = revised["metrics"]["vn_release_labor_force"]
+    assert (labor["value"], labor["asof"], labor["precision"]) == (54_100_000, "2026-Q3", "rounded_estimate")
+    assert labor["verified_edition_date"] == "2026-10-12"
+    assert revised["metrics"]["vn_release_underemployment"]["value"] == pytest.approx(0.0131)
 
 
 def post(kind="cpi"):

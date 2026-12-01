@@ -16,6 +16,35 @@ OCTOBER_2026 = {
     "publication_index": "https://www.nso.gov.vn/bao-cao-tinh-hinh-kinh-te-xa-hoi-hang-thang/",
     "percent": {"vn_cpi_yoy": 5.09, "vn_cpi_mom": 0.20, "vn_iip_yoy": 15.0, "vn_iip_mom": 2.3},
 }
+QUARTERLY_2026_Q3 = (
+    {
+        "title": "Thông cáo kinh tế – xã hội quý III/2026",
+        "period": "2026-Q3",
+        "published": "2026-10-03",
+        "source_url": (
+            "https://www.nso.gov.vn/du-lieu-va-so-lieu-thong-ke/2026/10/"
+            "thong-cao-bao-chi-tinh-hinh-kinh-te-xa-hoi-quy-iii-va-9-thang-nam-2026/"
+        ),
+        "metrics": {"vn_release_gdp_yoy": (0.0995, "fraction")},
+    },
+    {
+        "title": "Thông cáo lao động, việc làm quý III/2026",
+        "period": "2026-Q3",
+        "published": "2026-10-03",
+        "verified_edition_date": "2026-10-12",
+        "source_url": (
+            "https://www.nso.gov.vn/tin-tuc-thong-ke/2026/10/"
+            "thong-cao-bao-chi-ve-tinh-hinh-lao-dong-viec-lam-quy-iii-va-9-thang-nam-2026/"
+        ),
+        "metrics": {
+            "vn_release_labor_force": (54_100_000, "persons"),
+            "vn_release_employment": (53_000_000, "persons"),
+            "vn_release_unemployment": (0.0222, "fraction"),
+            "vn_release_underemployment": (0.0131, "fraction"),
+            "vn_release_youth_unemployment": (0.0907, "fraction"),
+        },
+    },
+)
 
 
 def monthly_rates(asof):
@@ -24,6 +53,22 @@ def monthly_rates(asof):
     release = OCTOBER_2026
     if date.fromisoformat(release["published"]) <= when:
         yield release
+
+
+def published_facts(asof):
+    cutoff = date.fromisoformat(asof)
+    for release in QUARTERLY_2026_Q3:
+        if date.fromisoformat(release.get("verified_edition_date", release["published"])) <= cutoff:
+            yield release
+    for release in monthly_rates(asof):
+        yield {
+            **release,
+            "title": "Báo cáo kinh tế – xã hội tháng Mười năm 2026",
+            "metrics": {
+                alias.replace("vn_", "vn_release_", 1): (percent / 100, "fraction")
+                for alias, percent in release["percent"].items()
+            },
+        }
 
 
 def get_release(session, url, **kwargs):

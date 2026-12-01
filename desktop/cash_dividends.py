@@ -1,17 +1,24 @@
 """Published VSDC cash-dividend notices, indexed by shareholder record date."""
 
-from datetime import date, datetime, time, timedelta
 import hashlib
 import json
-from pathlib import Path
 import re
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from unicodedata import normalize
 
 import requests
 from bs4 import BeautifulSoup
 
 from desktop.share_registry import (
-    ROOT, _dated_registration, _notice_time, fetch_registry, integer, parse, response_text, sanitized_page,
+    ROOT,
+    _dated_registration,
+    _notice_time,
+    fetch_registry,
+    integer,
+    parse,
+    response_text,
+    sanitized_page,
 )
 from desktop.vietnam import TZ, symbol, write_json
 
@@ -33,7 +40,16 @@ def cash_title(title, ticker):
 
 
 def stock_title(title, ticker):
-    return title.startswith(ticker + ":") and bool(re.search(r"cổ tức.*bằng cổ phiếu", title, re.I))
+    return title.startswith(ticker + ":") and (
+        bool(re.search(r"cổ tức.*bằng cổ phiếu", title, re.I)) or capitalization_title(title)
+    )
+
+
+def capitalization_title(title):
+    return bool(re.search(
+        r"phát hành cổ phiếu để tăng vốn (?:cổ phần|điều lệ) từ nguồn vốn chủ sở hữu",
+        title, re.I,
+    ))
 
 
 def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
@@ -56,11 +72,21 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
         "sha256": hashlib.sha256(str(page).encode()).hexdigest(),
     }
     if stock:
-        ratio = re.findall(r"Tỷ lệ thực hiện:\s*(\d+)\s*:\s*(\d+)\b", body, re.I)
-        if len(ratio) != 1 or min(map(int, ratio[0])) <= 0:
-            raise ValueError("Stock dividend requires an unambiguous positive whole-share ratio")
-        held, issued = map(int, ratio[0])
-        return {**common, "held": held, "issued": issued}
+        ratio = re.findall(r"Tỷ lệ thực hiện:\s*(\d+)\s*:\s*(\d+(?:,\d{1,6})?)(?![\d.,])", body, re.I)
+        if len(ratio) != 1:
+            raise ValueError("Stock entitlement requires one unambiguous ratio")
+        held, issued_text = ratio[0]
+        whole, _, fractional = issued_text.partition(",")
+        held, issued = int(held) * 10 ** len(fractional), int(whole + fractional)
+        if min(held, issued) <= 0:
+            raise ValueError("Stock entitlement ratio must be positive")
+        return {
+            **common, "held": held, "issued": issued,
+            "capitalization": capitalization_title(title),
+            "fractional_round_down": bool(re.search(
+                r"làm tròn xuống đến hàng đơn vị.{0,125}phần lẻ.{0,125}hủy bỏ", body, re.I,
+            )),
+        }
     payment = re.findall(r"Ngày thanh toán:\s*(\d{2}/\d{2}/\d{4})", body)
     amounts = re.findall(r"\b0?1 cổ phiếu được nhận\s+([\d.]+)\s+đồng\b", body, re.I)
     if len(payment) != 1 or len(amounts) != 1:
@@ -80,7 +106,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v2.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v3.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():
@@ -211,15 +237,25 @@ def rebase_entitlements(rows, registry, rights, asof):
     change = event["change"]
     after = registry["registered_shares"]
     record = notice["record_date"]
+    capitalization = notice.get("capitalization", False)
+    issue_reason = event.get("reason", "").casefold()
+    matching_reason = (
+        capitalization_title(issue_reason) if capitalization else issue_reason == "trả cổ tức bằng cổ phiếu"
+    )
     if (
         balance.get("notice_registration_change") != event
-        or event.get("reason", "").casefold() != "trả cổ tức bằng cổ phiếu"
+        or not matching_reason
         or type(change) is not int or not 0 < change < after
         or not first < record < event["date"] <= balance["notice_published"][:10] <= asof
-        or (after - change) * notice["issued"] != change * notice["held"]
         or any(record <= row["record_date"] <= event["date"] for row in rows)
     ):
-        raise ValueError("Stock-dividend timing, ratio or registered-share change does not reconcile")
+        raise ValueError("Stock entitlement timing or registered-share change does not reconcile")
+    nominal = (after - change) * notice["issued"]
+    realized = change * notice["held"]
+    if realized != nominal and not (
+        capitalization and notice.get("fractional_round_down") and realized < nominal
+    ):
+        raise ValueError("Stock entitlement ratio does not reconcile to the registered issue")
     factor = (after - change) / after
     total = sum(
         row["cash_vnd_per_eligible_share"] * (factor if row["record_date"] < record else 1)
@@ -255,11 +291,14 @@ def trailing_yield(data, registry, share_proof, close_basis):
     formula = (
         "Sum of pre-tax VSDC cash entitlements with record dates in the prior 365 days "
         "and scheduled payment by analysis date / independently anchored closing price. "
-        "Requires a stable share basis or a stock dividend reconciled to a VSDC registration notice. "
+        "Requires a stable share basis or a proportional share issue reconciled to a VSDC registration notice. "
         "Scheduled entitlements are not proof of receipt or reinvestment."
     )
     if factor is not None:
-        formula += f" Pre-event entitlements multiplied by {factor:.10g}; rebased cash total {total:.10g} VND/share."
+        formula += (
+            f" Pre-event entitlements multiplied by the registered pre/post share factor {factor:.10g}; "
+            f"rebased cash total {total:.10g} VND/share. Aggregate basis; holder-specific rounding can differ."
+        )
     return {
         "value": total / close if total is not None else None,
         "unit": "fraction",

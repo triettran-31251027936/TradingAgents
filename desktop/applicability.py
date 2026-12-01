@@ -38,6 +38,22 @@ BANK_INDUSTRIAL_ONLY = frozenset(
 def apply_bank(metrics, bank_proof):
     if not bank_proof:
         return
+    alternatives = {
+        "interest_expense_signed_ttm": (
+            "bank_interest_expense_signed_ttm",
+            "Bank statement uses Interest and Similar Expenses.",
+        ),
+        "interest_paid_signed_ttm": (
+            "bank_interest_cash_payments_signed_ttm",
+            "Bank cash-flow statement uses Interest and similar payments.",
+        ),
+    }
+    for name, (alternate, reason) in alternatives.items():
+        if name in metrics and metrics[name]["value"] is None and alternate in metrics:
+            metrics[name] = {
+                **metrics[name], "status": "not_applicable", "alternate_metric": alternate,
+                "formula": f"{reason} See {alternate} for its signed value and reporting window.",
+            }
     for name in BANK_INDUSTRIAL_ONLY:
         if name in metrics:
             metrics[name] = {

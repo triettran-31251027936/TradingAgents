@@ -27,6 +27,10 @@ FLOWS = {
     "bank_preprovision_profit_ttm": "Net Operating Profit Before Allowance for Credit Loss",
     "bank_credit_provision_signed_ttm": "Provision for Credit Losses",
 }
+CASH_INTEREST = {
+    "bank_interest_cash_receipts_ttm": "Interest and similar receipts",
+    "bank_interest_cash_payments_signed_ttm": "Interest and similar payments",
+}
 PROVIDER = {
     "bank_provider_nim_observed": "netInterestMargin",
     "bank_provider_casa_observed": "casaRatio",
@@ -187,6 +191,31 @@ def extend(book, add, *, valuation_raw=None, asof, observed_at):
         source,
         dated,
     )
+
+    cash = book.get("cash", {})
+    cash_rows = cash.get("quarters", [])
+    if cash_rows and any(key("cash", title) for title in CASH_INTEREST.values()):
+        cash_row = max(cash_rows, key=period)
+        cash_date = f"{period(cash_row)[0]}-Q{period(cash_row)[1]} public:{str(cash_row.get('publicDate', ''))[:10]}"
+        quarters = [period(row) for row in cash_rows]
+        years = [row["yearReport"] for row in cash.get("years", [])]
+        unambiguous = len(set(quarters)) == len(quarters) and len(set(years)) == len(years)
+        proof["cash_interest_flows"] = {}
+        for name, title in CASH_INTEREST.items():
+            if unambiguous:
+                value, check, _ = ttm(cash, key("cash", title))
+            else:
+                value, check = None, {"basis": "unverified", "reason": "Duplicate cash-flow periods."}
+            proof["cash_interest_flows"][name] = check
+            add(
+                name,
+                value,
+                "VND",
+                f"{title}; signed cash-flow statement TTM over four contiguous quarters. "
+                f"{check['reason']} Distinct from income-statement interest income/expense.",
+                source,
+                cash_date,
+            )
 
     candidates = []
     raw = (valuation_raw or {}).get("data") or []

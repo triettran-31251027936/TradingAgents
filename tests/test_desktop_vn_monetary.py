@@ -117,6 +117,10 @@ def test_old_observation_is_withheld_even_when_release_is_recent(tmp_path):
         session=Session((CREDIT + DEPOSIT).replace("/9/2026", "/6/2026")),
     )
     assert all(x["value"] is None and x["status"] == "stale" for x in r["metrics"].values())
+    tool = json.loads(m.tool(r, "vn_new_deposit_rate"))
+    assert tool["status"] == "stale"
+    assert tool["metric"]["last_observation"]["asof"] == "2026-06-20"
+    assert tool["metric"]["last_observation"]["value"] > 0
 
 
 def test_outage_is_missing_not_zero(tmp_path):

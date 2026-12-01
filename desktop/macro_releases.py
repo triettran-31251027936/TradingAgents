@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from desktop.company_profile import plain
-from desktop.nso_observations import get_release, monthly_rates
+from desktop.nso_observations import get_release, published_facts
 from desktop.vietnam import write_json
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -324,29 +324,39 @@ def load(asof, cache_dir, *, now=None, session=None):
             {k: v for k, v in latest.items() if k != "text"}
             | {"extracted_facts": list(extracted), "source_connection_status": status}
         )
-    for release in monthly_rates(asof):
+    for release in published_facts(asof):
         added = []
-        asof_month = release["period"]
-        for alias, percent in release["percent"].items():
-            name = alias.replace("vn_", "vn_release_", 1)
+        period = release["period"]
+        for name, (value, unit) in release["metrics"].items():
             current = output["metrics"][name]
-            if current["value"] is not None and current["asof"] >= asof_month:
+            if current["value"] is not None and current["asof"] >= period:
                 continue
             output["metrics"][name] = {
-                "value": percent / 100,
-                "unit": "fraction",
-                "asof": asof_month,
+                "value": value,
+                "unit": unit,
+                "asof": period,
                 "source": release["source_url"],
                 "published": release["published"],
+                **(
+                    {"verified_edition_date": release["verified_edition_date"]}
+                    if release.get("verified_edition_date") else {}
+                ),
                 "status": "available",
-                "formula": "Dated headline rate from the official NSO release.",
+                "formula": "Dated figure from the official NSO release."
+                + (" Population figure rounded to 0.1 million in the release." if unit == "persons" else ""),
+                **({"precision": "rounded_estimate"} if unit == "persons" else {}),
             }
             added.append(name)
         if added:
             output["releases"].append({
-                "title": "Báo cáo kinh tế – xã hội tháng Mười năm 2026",
+                "title": release["title"],
                 "url": release["source_url"], "published": release["published"],
-                "publication_index": release["publication_index"], "extracted_facts": added,
+                **({"publication_index": release["publication_index"]} if release.get("publication_index") else {}),
+                **(
+                    {"verified_edition_date": release["verified_edition_date"]}
+                    if release.get("verified_edition_date") else {}
+                ),
+                "extracted_facts": added,
                 "source_connection_status": "verified_official_release",
             })
     available = sum(metric["value"] is not None for metric in output["metrics"].values())

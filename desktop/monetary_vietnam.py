@@ -188,9 +188,9 @@ def load(asof, cache_dir, *, now=None, session=None):
         datetime.fromisoformat(cached["observed_at"]).astimezone(TZ).date() <= target
         or cached.get("source_basis") == "cross_checked_dated_briefings"
     ):
-        return cached
+        return with_last_observations(cached)
     if not historical and cached and (now - datetime.fromisoformat(cached["observed_at"])).total_seconds() < 21600:
-        return cached
+        return with_last_observations(cached)
     session = session or requests.Session()
     session.headers.update({"User-Agent": "TradingAgents-Research/0.8", "Accept": "text/html"})
 
@@ -284,21 +284,40 @@ def load(asof, cache_dir, *, now=None, session=None):
                 **metric,
                 "value": None,
                 "status": "stale",
+                "last_observation": {"value": metric["value"], "asof": metric["asof"]},
                 "formula": metric["formula"] + "; older than 62 days, withheld",
             }
         result["metrics"][alias] = metric
     result["observed_at"] = now.isoformat()
     if not result["releases"] and cached:
-        return {
+        return with_last_observations({
             **cached,
             "warnings": cached["warnings"]
             + result["warnings"]
             + ["Cached monetary snapshot after source failure"],
-        }
+        })
     if historical and any(m["value"] is not None for m in result["metrics"].values()):
         result["source_basis"] = "cross_checked_dated_briefings"
     write_json(path, result)
     return result
+
+
+def with_last_observations(bundle):
+    """Restore separately labelled stale data from archived release receipts."""
+    for name, metric in bundle.get("metrics", {}).items():
+        if metric["status"] != "stale" or metric.get("last_observation") or not metric.get("source_sha256"):
+            continue
+        matched = set()
+        for release in bundle.get("releases", []):
+            original = release.get("metrics", {}).get(name)
+            if (
+                original and original.get("value") is not None
+                and all(original.get(key) == metric.get(key) for key in ("asof", "source_sha256"))
+            ):
+                matched.add(original["value"])
+        if len(matched) == 1:
+            metric["last_observation"] = {"value": matched.pop(), "asof": metric["asof"]}
+    return bundle
 
 
 def tool(bundle, indicator):
@@ -308,7 +327,9 @@ def tool(bundle, indicator):
             "indicator": indicator,
             "metric": metric,
             "scope": bundle.get("scope"),
-            "status": "available" if metric and metric.get("value") is not None else "unavailable",
+            "status": metric["status"] if metric and (
+                metric.get("value") is not None or metric.get("last_observation")
+            ) else "unavailable",
             "warnings": bundle.get("warnings", []),
         },
         ensure_ascii=False,
