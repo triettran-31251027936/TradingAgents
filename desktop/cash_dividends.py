@@ -88,7 +88,7 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
             )),
         }
     payment = re.findall(r"Ngày thanh toán:\s*(\d{2}/\d{2}/\d{4})", body)
-    amounts = re.findall(r"\b0?1 cổ phiếu được nhận\s+([\d.]+)\s+đồng\b", body, re.I)
+    amounts = re.findall(r"\b0?1 cổ phiếu (?:được nhận|nhận được)\s+([\d.]+)\s+đồng\b", body, re.I)
     if len(payment) != 1 or len(amounts) != 1:
         raise ValueError("Missing or ambiguous cash entitlement fields")
     scheduled = datetime.strptime(payment[0], "%d/%m/%Y").date()
@@ -106,7 +106,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v3.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v4.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():

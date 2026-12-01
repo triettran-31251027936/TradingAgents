@@ -5,7 +5,6 @@ import pytest
 from desktop.cash_dividends import metrics, parse_notice
 from desktop.vietnam import TZ
 
-
 NOTICE = """
 <h3 class="title-category">VHM: Chi trả cổ tức bằng tiền</h3>
 <div class="time-newstcph">Cập nhật ngày 19/06/2026 - 09:42:40</div>
@@ -19,18 +18,20 @@ Ngày thanh toán: 22/07/2026
 """
 
 
-def test_cash_notice_requires_published_matching_entitlement():
+@pytest.mark.parametrize("wording", ["được nhận", "nhận được"])
+def test_cash_notice_requires_published_matching_entitlement(wording):
     record_date = date(2026, 6, 30)
     cutoff = datetime(2026, 7, 1, tzinfo=TZ)
-    row = parse_notice(NOTICE, "VHM", "VN000000VHM0", record_date, cutoff)
+    notice = NOTICE.replace("được nhận", wording)
+    row = parse_notice(notice, "VHM", "VN000000VHM0", record_date, cutoff)
     assert row["cash_vnd_per_eligible_share"] == 6000
     assert row["scheduled_payment_date"] == "2026-07-22"
-    assert parse_notice(NOTICE, "VHM", "VN000000VHM0", record_date, datetime(2026, 6, 19, tzinfo=TZ)) is None
+    assert parse_notice(notice, "VHM", "VN000000VHM0", record_date, datetime(2026, 6, 19, tzinfo=TZ)) is None
     for invalid in [
-        NOTICE.replace("VN000000VHM0", "VN000000BSR8"),
-        NOTICE.replace("30/06/2026", "29/06/2026"),
-        NOTICE.replace("bằng tiền", "bằng cổ phiếu"),
-        NOTICE.replace("6.000 đồng", "6.000 đồng; 01 cổ phiếu được nhận 200 đồng"),
+        notice.replace("VN000000VHM0", "VN000000BSR8"),
+        notice.replace("30/06/2026", "29/06/2026"),
+        notice.replace("bằng tiền", "bằng cổ phiếu"),
+        notice.replace("6.000 đồng", "6.000 đồng; 01 cổ phiếu được nhận 200 đồng"),
     ]:
         with pytest.raises(ValueError):
             parse_notice(invalid, "VHM", "VN000000VHM0", record_date, cutoff)
