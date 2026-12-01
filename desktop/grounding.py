@@ -104,7 +104,7 @@ def ledger(bundle, messages):
         "quantitative_source_ids": [
             "metric:" + k for k, m in bundle["metrics"].items() if m["value"] is not None
         ],
-        "instructions": "Read back identity, date, fingerprint, all headline IDs, domestic_topic_ids and source statuses exactly. Domestic f247:<id> evidence is supplied in canonical domestic_social.context_records; tags alone may be irrelevant. Community posts are unverified opinions, not financial facts. Anchor each evidence_claim to IDs. An unavailable source says nothing about market sentiment. Headlines are not full article text. Financial ratios absent from canonical metrics must not be invented. Confidence must be low when sources are missing or news count is below5.",
+        "instructions": "Read back identity, date, fingerprint, all headline IDs, domestic_topic_ids and source statuses exactly. Domestic F247 evidence (RSS topic IDs or public search post IDs) is supplied in canonical domestic_social.context_records; tags alone may be irrelevant. Community posts are unverified opinions, not financial facts. Anchor each evidence_claim to IDs. An unavailable source says nothing about market sentiment. Headlines are not full article text. Financial ratios absent from canonical metrics must not be invented. Confidence must be low when sources are missing or news count is below5.",
     }
 
 
@@ -191,7 +191,8 @@ def validate(report, bundle, messages):
             + f"\n\nMã: {expected['ticker']} · ngày: {expected['analysis_date']} · {expected['news_count']} tiêu đề tin. StockTwits: {expected['stocktwits_status']}; Reddit: {expected['reddit_status']}.\n\n"
         )
         if bundle.get("domestic_social"):
-            appendix += f"F247 RSS: {expected['domestic_social_status']} · {len(expected['domestic_topic_ids'])} chủ đề đã cấp; mẫu trích bài đầu, không đại diện thị trường.\n\n"
+            source = "F247 tìm kiếm công khai" if bundle["domestic_social"].get("public_search") else "F247 RSS"
+            appendix += f"{source}: {expected['domestic_social_status']} · {len(expected['domestic_topic_ids'])} trích đoạn đã cấp; mẫu có giới hạn.\n\n"
         for claim in report.evidence_claims:
             appendix += "- " + claim.claim + " [" + ", ".join(claim.source_ids) + "]\n"
         report = report.model_copy(update={"narrative": report.narrative + appendix})

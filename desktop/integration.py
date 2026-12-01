@@ -435,13 +435,13 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     text += f"- [{cell(row['title'])}]({row['url']}) · {row['shares']:,} cổ phiếu · hiệu lực {cell(row['effective_date'])} · công bố {cell(row['published'])}.\n"
         social = q.get("domestic_social") or {}
         if social:
-            text += "\n### Mẫu thảo luận cộng đồng Việt Nam — F247 RSS\n\n"
-            text += "Mẫu RSS theo tag, trích bài đầu; không đọc bình luận/hình ảnh, không đại diện toàn thị trường. Ngày RSS không chứng minh thời điểm sửa nội dung. Chủ đề gắn tag có thể nói về doanh nghiệp khác. Không suy ra tỷ lệ lạc quan, số người hay sức mua từ mẫu này.\n\n"
-            text += f"Trạng thái: {cell(social.get('status'))}; giữ {len(social.get('records', []))} chủ đề trong kỳ; context dùng {len(social.get('context_records', []))} chủ đề có nhắc mã.\n\n"
+            text += "\n### Mẫu thảo luận cộng đồng Việt Nam — F247\n\n"
+            text += "RSS theo tag cung cấp trích đoạn bài mở chủ đề. Tìm kiếm công khai có thể bổ sung trích đoạn bài viết hoặc trả lời đề cập trực tiếp doanh nghiệp. Mỗi trích đoạn chỉ phản ánh mẫu thu thập được.\n\n"
+            text += f"Trạng thái: {cell(social.get('status'))}; giữ {len(social.get('records', []))} trích đoạn trong kỳ; analyst nhận {len(social.get('context_records', []))} trích đoạn có liên quan.\n\n"
             for row in social.get("records", []):
                 text += (
                     f"- [{cell(row['title'])}]({row['url']}) · {cell(row['published'])} · {cell(row['relevance'])} · {cell(row['excerpt'])}"
-                    + (" [trích đoạn đã cắt]" if row["excerpt_truncated"] else " [phần mô tả RSS]")
+                    + (" [trích đoạn đã cắt]" if row["excerpt_truncated"] else " [trích đoạn nguồn]")
                     + "\n"
                 )
         text += "\n### Quantitative context handoffs\n\n"

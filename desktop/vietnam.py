@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 51
+VERSION = 52
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1236,9 +1236,19 @@ def load(
                     "url": domestic_social["source_url"],
                     "retrieved_at": domestic_social.get("retrieved_at", "unavailable"),
                     "sha256": domestic_social.get("source_sha256"),
-                    "status": domestic_social["status"],
+                    "status": domestic_social.get("tag_feed_status", domestic_social["status"]),
                 }
             )
+            if public_search := domestic_social.get("public_search"):
+                sources.append(
+                    {
+                        "name": "F247 public search sample",
+                        "url": public_search["source_url"],
+                        "retrieved_at": public_search["retrieved_at"],
+                        "sha256": public_search["source_sha256"],
+                        "status": "matched_sample" if public_search["matched_records"] else "empty_sample",
+                    }
+                )
         market_news = {}
         if not prices_only:
             from desktop import market_news_vietnam

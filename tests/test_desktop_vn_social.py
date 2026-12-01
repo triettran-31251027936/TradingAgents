@@ -30,10 +30,11 @@ def feed(items=None, channel="https://f247.com/tag/FPT"):
 
 
 class Session:
-    def __init__(self, raw=None, error=False):
+    def __init__(self, raw=None, error=False, search=None):
         self.headers = {}
         self.raw = feed() if raw is None else raw
         self.error = error
+        self.search = search
         self.calls = []
 
     def get(self, url, **kwargs):
@@ -41,8 +42,25 @@ class Session:
         if self.error:
             raise requests.ConnectionError("offline")
         raw = self.raw
+        endpoint = url
+        if url == v.SEARCH_URL:
+            if self.search is None:
+                raise requests.ConnectionError("no search fixture")
+            raw = json.dumps(self.search).encode()
+            endpoint = requests.Request("GET", url, params=kwargs["params"]).prepare().url
 
         class Response:
+            url = endpoint
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+
+            def iter_content(self, _size):
+                yield raw
+
             content = raw
 
             def raise_for_status(self):
@@ -113,6 +131,44 @@ def test_empty_valid_feed_is_bounded_empty_not_neutral(tmp_path):
     q = v.load("FPT", "2026-10-30", tmp_path, session=Session(feed([])), now=NOW)
     assert q["status"] == "available" and not q["records"]
     assert "not no discussion" in q["warnings"][0]
+
+
+def test_search_fills_mistagged_feed_with_dated_issuer_mentions(tmp_path):
+    def post(id_, date, text, topic=1):
+        return {
+            "id": id_, "topic_id": topic, "post_number": 2,
+            "created_at": date, "blurb": text, "username": "discarded",
+        }
+
+    data = {
+        "topics": [
+            {"id": 1, "slug": "ngan-hang", "title": "BIDV và các ngân hàng"},
+            {"id": 2, "slug": "../wrong", "title": "BIDV"},
+        ],
+        "posts": [
+            post(1, "2026-10-29T08:00:00Z", "Tin BIDV, liên hệ a@example.com"),
+            post(2, "2026-10-29T09:00:00Z", "Đây là TCB"),
+            post(3, "2026-10-31T08:00:00Z", "Tin BIDV đến sau"),
+            post(4, "2026-10-29T08:00:00Z", "Tin BIDV", topic=2),
+        ],
+    }
+    raw = feed([(8, "TCB", "Thu, 29 Oct 2026 13:00:00 +0000", "Chỉ có TCB")]).replace(b"/tag/FPT", b"/tag/BID")
+    session = Session(raw, search=data)
+    live = v.load("BID.VN", "2026-10-30", tmp_path, session=session, now=NOW)
+    assert live["status"] == "available" and live["tag_feed_status"] == "available"
+    assert len(live["records"]) == 2 and [r["id"] for r in live["context_records"]] == ["f247-post:1"]
+    row = live["context_records"][0]
+    assert row["url"] == "https://f247.com/t/ngan-hang/1/2"
+    assert row["published"] == "2026-10-29T15:00:00+07:00"
+    assert "a@example.com" not in row["excerpt"] and "username" not in row
+    assert live["public_search"]["source_item_count"] == 4
+    assert live["public_search"]["matched_records"] == 1
+    assert live["public_search"]["query"].startswith("BIDV after:")
+    no_network = Session(error=True)
+    replay = v.load("BID", "2026-10-30", tmp_path, session=no_network, now=NOW + timedelta(days=1))
+    assert not no_network.calls and replay["context_records"] == live["context_records"]
+    unobserved = v.load("BID", "2026-10-29", tmp_path, session=no_network, now=NOW)
+    assert not no_network.calls and not unobserved.get("context_records")
 
 
 def test_duplicate_or_bad_date_is_partial_not_full_coverage(tmp_path):
