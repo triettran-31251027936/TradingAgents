@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 48
+VERSION = 49
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()

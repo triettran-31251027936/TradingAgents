@@ -82,6 +82,15 @@ DIMENSIONS = {
     "vn_iip": {"FREQ": "M", "BASE_PER": "2015"},
 }
 FRESHNESS = {"M": 62, "Q": 110, "A": 450}
+# The October XML includes month-on-month comparison figures in a level field.
+# Quarantine the verified source values and preserve the bytes for audit.
+OCTOBER_IIP_MIXED_BASIS = {
+    "AIP_ISIC4_IX": 102.27,
+    "AIP_ISIC4_B_IX": 110.81,
+    "AIP_ISIC4_C_IX": 101.88,
+    "AIP_ISIC4_D_IX": 102.41,
+    "AIP_ISIC4_E_IX": 96.81,
+}
 
 
 def select_series(source, code, dimensions=None):
@@ -146,6 +155,7 @@ def parse_xml(raw, asof, observed_at):
         seen = {}
         duplicates = {}
         conflicts = {}
+        withheld = []
         for item in series:
             if item.tag.rsplit("}", 1)[-1] != "Obs":
                 continue
@@ -158,6 +168,16 @@ def parse_xml(raw, asof, observed_at):
             except (ValueError, TypeError):
                 continue
             if not math.isfinite(value):
+                continue
+            if (
+                series.get("DATA_DOMAIN") == "IND"
+                and freq == "M" and series.get("BASE_PER") == "2015"
+                and key == "2026-10" and OCTOBER_IIP_MIXED_BASIS.get(code) == value
+            ):
+                withheld.append({
+                    "period": key, "raw_value": value,
+                    "reason": "October wave uses relative comparisons in the 2015-base level field",
+                })
                 continue
             if key in seen:
                 previous = seen[key]
@@ -183,6 +203,7 @@ def parse_xml(raw, asof, observed_at):
             "observations": [row for row in rows if row["period"] not in conflicts],
             "numeric_duplicate_observations": duplicates,
             "conflicting_observations": conflicts,
+            **({"withheld_observations": withheld} if withheld else {}),
         }
     if not result:
         raise ValueError("No VN SDMX series")
@@ -481,7 +502,9 @@ def fetch(kind, cache_dir, asof, now, session):
     ):
         try:
             time.sleep(0.35)
-            response = session.get(url, timeout=(8, 20), stream=True)
+            from desktop.nso_observations import get_release
+
+            response = get_release(session, url, timeout=(8, 20), stream=True)
             response.raise_for_status()
             chunks = []
             size = 0
@@ -621,6 +644,10 @@ def normalize(alias, series, source, asof):
         "freshness_policy": "lagging if month >62 days, quarter >110 days or year >450 days from period end; not an official publication calendar",
         "latest": latest,
         "observations": rows,
+        **(
+            {"withheld_observations": series["withheld_observations"]}
+            if series.get("withheld_observations") else {}
+        ),
         "warnings": warnings,
         "base_period": dim.get("BASE_PER"),
         "scope": "Official VN series; population, frequency and price bases must match. GDP adjustment is not established by these dimensions; do not call growth seasonally adjusted/SAAR or mix annual and quarterly observations.",
@@ -760,12 +787,62 @@ def load(asof, cache_dir, *, now=None, session=None):
     ]:
         source = output["series"][source_alias]
         output["series"][alias] = change(source, offset, freq, alias)
+    apply_published_monthly_rates(output)
     output["raw_series"] = {
         code: {**series, "source_url": sources[kind]["url"]}
         for kind in FILES
         for code, series in sources[kind].get("series", {}).items()
     }
     return output
+
+
+def apply_published_monthly_rates(bundle):
+    from desktop.nso_observations import monthly_rates
+
+    asof = date.fromisoformat(bundle["asof"])
+    series = bundle["series"]
+    withheld = series.get("vn_iip", {}).get("withheld_observations", [])
+    if withheld:
+        bundle["warnings"].append(
+            "IIP October 2026 XML mixes comparison and 2015-base levels. The affected level is "
+            "withheld and the original observation remains in the source receipt."
+        )
+        level = series["vn_iip"]
+        level["status"] = "partial"
+        level["reason"] = "October 2026 fixed-base observation withheld; latest valid level is earlier"
+    for release in monthly_rates(bundle["asof"]):
+        end = release["period_end"]
+        for alias, percent in release["percent"].items():
+            prior_entry = series.get(alias, {})
+            previous = prior_entry.get("latest")
+            if previous and previous["period_end"] > end:
+                continue
+            observation = {
+                "period": release["period"], "period_end": end, "value": percent,
+                "published": release["published"], "source_url": release["source_url"],
+            }
+            history = [
+                {**row, "source_url": row.get("source_url", prior_entry.get("source_url"))}
+                for row in prior_entry.get("observations", ()) if row["period_end"] < end
+            ]
+            age = (asof - date.fromisoformat(end)).days
+            series[alias] = {
+                "title": alias,
+                "unit": "percent",
+                "frequency": "M",
+                "status": "stale" if age > FRESHNESS["M"] else "available",
+                "formula": (
+                    "Latest rate comes directly from the dated NSO release. Earlier observations, "
+                    "where present, retain their original source. Published IIP rates are estimates."
+                ),
+                "latest": observation,
+                "observations": [*history, observation],
+                "published": release["published"],
+                "source_url": release["source_url"],
+                "publication_index": release["publication_index"],
+                "source_basis": "verified_official_release",
+                "age_days": age,
+            }
 
 
 def apply_cpi_yoy_release(bundle, release):
@@ -801,7 +878,10 @@ def apply_cpi_yoy_release(bundle, release):
         "latest": observation,
         "observations": [observation],
         "source_url": fact["source"],
-        "source_sha256": fact["source_content_sha256"],
+        **(
+            {"source_sha256": fact["source_content_sha256"]}
+            if fact.get("source_content_sha256") else {}
+        ),
         "published": fact["published"],
     }
 

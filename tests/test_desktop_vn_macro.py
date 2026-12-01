@@ -121,7 +121,7 @@ def test_six_hour_cache_and_error_preserve_original_retrieval_time(tmp_path, mon
     m.load("2026-10-30", tmp_path, now=NOW + timedelta(minutes=10), session=session)
     assert session.calls == 0
     failed = m.load("2026-10-30", tmp_path, now=NOW + timedelta(hours=7), session=session)
-    assert session.calls == 4
+    assert session.calls == 8  # Four SDMX endpoints, one retry per connection failure.
     assert failed["series"]["vn_cpi"]["retrieved_at"] == first["series"]["vn_cpi"]["retrieved_at"]
     assert failed["series"]["vn_cpi"]["source_connection_status"] == "cached_source_error"
 
@@ -221,6 +221,39 @@ def test_gdp_dimensions_money_scale_and_same_quarter_growth(tmp_path, monkeypatc
     assert result["series"]["vn_real_gdp"]["frequency"] == "Q"
     assert metrics["vn_iip_yoy"]["value"] == pytest.approx(0.1)
     assert metrics["vn_iip_mom"]["value"] == pytest.approx(220 / 210 - 1)
+
+
+def test_mixed_basis_iip_is_withheld_and_release_rates_respect_publication(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+
+    class MixedBasisSession(Session):
+        def get(self, url, **kwargs):
+            if url.endswith(m.FILES["iip"]):
+                raw = xml("iip").replace(
+                    b"</Series>",
+                    b'<Obs TIME_PERIOD="2026-10" OBS_VALUE="102.27"/></Series>',
+                )
+                return Response(raw)
+            return super().get(url, **kwargs)
+
+    results = {}
+    for day in ("2026-11-02", "2026-11-03"):
+        now = datetime.fromisoformat(day + "T12:00:00+07:00")
+        results[day] = m.load(day, tmp_path / day, now=now, session=MixedBasisSession())
+    before = results["2026-11-02"]
+    assert m.metrics(before)["vn_iip_yoy"]["asof"] == "2026-09-30"
+    result = results["2026-11-03"]
+    actual = m.metrics(result)
+    assert actual["vn_iip"]["asof"] == "2026-09-30"
+    assert actual["vn_iip"]["status"] == "partial"
+    assert result["raw_series"]["AIP_ISIC4_IX"]["withheld_observations"][0]["raw_value"] == 102.27
+    for key, value in {
+        "vn_iip_yoy": 0.15, "vn_iip_mom": 0.023, "vn_cpi_yoy": 0.0509, "vn_cpi_mom": 0.002,
+    }.items():
+        assert actual[key]["value"] == pytest.approx(value)
+        assert actual[key]["asof"] == "2026-10-31"
+        assert actual[key]["published"] == "2026-11-03"
+    assert len(result["series"]["vn_iip_yoy"]["observations"]) == 2
 
 
 def test_ambiguous_raw_gdp_requires_explicit_frequency_not_first_row(tmp_path, monkeypatch):
@@ -392,6 +425,8 @@ def test_workbook_updates_keep_cpi_base_and_preliminary_labor(monkeypatch, tmp_p
 
     now = NOW + timedelta(days=11)
     monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+    # Isolate the synthetic workbook from the separately tested published release.
+    monkeypatch.setattr(m, "apply_published_monthly_rates", lambda _bundle: None)
 
     def workbook(kind):
         cpi = kind == "cpi"

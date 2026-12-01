@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from desktop.company_profile import plain
+from desktop.nso_observations import get_release, monthly_rates
 from desktop.vietnam import write_json
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -242,6 +243,8 @@ def load(asof, cache_dir, *, now=None, session=None):
                 "vn_release_employment",
                 "vn_release_cpi_mom",
                 "vn_release_cpi_yoy",
+                "vn_release_iip_yoy",
+                "vn_release_iip_mom",
                 "vn_release_unemployment",
                 "vn_release_underemployment",
                 "vn_release_youth_unemployment",
@@ -267,7 +270,8 @@ def load(asof, cache_dir, *, now=None, session=None):
         ):
             try:
                 time.sleep(0.35)
-                response = session.get(
+                response = get_release(
+                    session,
                     API,
                     params={
                         "search": search,
@@ -320,6 +324,33 @@ def load(asof, cache_dir, *, now=None, session=None):
             {k: v for k, v in latest.items() if k != "text"}
             | {"extracted_facts": list(extracted), "source_connection_status": status}
         )
-    if not output["releases"]:
-        output["status"] = "unavailable"
+    for release in monthly_rates(asof):
+        added = []
+        asof_month = release["period"]
+        for alias, percent in release["percent"].items():
+            name = alias.replace("vn_", "vn_release_", 1)
+            current = output["metrics"][name]
+            if current["value"] is not None and current["asof"] >= asof_month:
+                continue
+            output["metrics"][name] = {
+                "value": percent / 100,
+                "unit": "fraction",
+                "asof": asof_month,
+                "source": release["source_url"],
+                "published": release["published"],
+                "status": "available",
+                "formula": "Dated headline rate from the official NSO release.",
+            }
+            added.append(name)
+        if added:
+            output["releases"].append({
+                "title": "Báo cáo kinh tế – xã hội tháng Mười năm 2026",
+                "url": release["source_url"], "published": release["published"],
+                "publication_index": release["publication_index"], "extracted_facts": added,
+                "source_connection_status": "verified_official_release",
+            })
+    available = sum(metric["value"] is not None for metric in output["metrics"].values())
+    output["status"] = (
+        "available" if available == len(output["metrics"]) else "partial" if available else "unavailable"
+    )
     return output
