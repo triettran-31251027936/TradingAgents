@@ -1,9 +1,10 @@
+import hashlib
 import json
 
 import pytest
 from langchain_core.messages import HumanMessage
 
-from desktop import bridge, integration, vietnam
+from desktop import bridge, integration, issuer_governance, vietnam
 from desktop.runtime_models import ExecutablePortfolioDecision, Runtime, TokenUsage
 
 
@@ -147,3 +148,39 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
     evidence["insider_dealings"]["records"][0]["source_announcement_date"] = "2026-11-30"
     assert vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
     assert runtime._capture("Portfolio Manager", decision, value=messages).execution.action == "Buy"
+
+
+def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path, monkeypatch):
+    body = b"%PDF synthetic receipt"
+    doc = {**issuer_governance.DOCS["BID"], "sha256": hashlib.sha256(body).hexdigest()}
+    monkeypatch.setitem(issuer_governance.DOCS, "BID", doc)
+    folder = tmp_path / "issuer-governance"
+    folder.mkdir()
+    path = folder / (doc["sha256"] + ".pdf")
+    path.write_bytes(body)
+    assert issuer_governance.load("BID", "2026-07-29", tmp_path, session=object()) is None
+    receipt = issuer_governance.load("BID", "2026-07-30", tmp_path, session=object())
+    assert receipt["period_end"] == "2026-06-30" and receipt["reported_transactions"] == 0
+
+    class ReplacedPdf:
+        url = doc["url"]
+
+        def get(self, url, **kwargs):
+            assert url == self.url
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, _):
+            yield b"%PDF replaced file"
+
+    path.write_bytes(b"%PDF changed cache")
+    with pytest.raises(ValueError, match="differs from the verified edition"):
+        issuer_governance.load("BID", "2026-07-30", tmp_path, session=ReplacedPdf())

@@ -42,7 +42,10 @@ def identity(cfg, ticker, day, chosen, asset, portfolio, _options):
         {
             "version": 1,
             **(
-                {"portfolio_coverage": vietnam.PORTFOLIO_COVERAGE_VERSION}
+                {
+                    "portfolio_coverage": vietnam.PORTFOLIO_COVERAGE_VERSION,
+                    "vietnam_snapshot_version": vietnam.VERSION,
+                }
                 if vietnam.is_vietnam(ticker) else {}
             ),
             "config": cfg,

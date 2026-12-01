@@ -395,6 +395,15 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             text += "Nguồn tổng hợp CafeF, chưa đối chiếu từng công bố với sở giao dịch. Đăng ký không phải kết quả; ESOP không phải mua khớp lệnh. Ngày công bố ban đầu không chứng minh ngày thị trường biết kết quả. Không có giá thực hiện.\n\n"
             rows = insider.get("records", [])
             text += f"Trạng thái: {cell(insider.get('status'))}. Số dòng lưu: {len(rows)}.\n\n"
+            issuer = insider.get("issuer_period_coverage") or {}
+            if issuer.get("status") == "verified":
+                text += (
+                    f"Báo cáo doanh nghiệp ghi nhận {issuer['reported_transactions']} giao dịch cổ phiếu "
+                    f"của người nội bộ và người liên quan từ {cell(issuer['period_start'])} đến "
+                    f"{cell(issuer['period_end'])}. Công bố {cell(issuer['published'])}, "
+                    f"mục {cell(issuer['section'])}, trang PDF {issuer['pdf_page']}. "
+                    f"[Hồ sơ gốc]({issuer['url']})\n\n"
+                )
             text += "| Cá nhân / tổ chức | Vai trò | Phương thức / ghi chú | Công bố ban đầu | Kỳ đăng ký | Mua / bán đăng ký | Ngày kết thúc kết quả | Mua / bán báo cáo | Cảnh báo |\n|---|---|---|---|---|---:|---|---:|---|\n"
             for row in rows:
                 values = (
