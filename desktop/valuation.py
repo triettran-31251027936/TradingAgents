@@ -495,6 +495,31 @@ def extend(
         and number(chosen.get("numberOfSharesMktCap")) == shares
         and number(chosen.get("marketCap")) == cap
     )
+    comparison_ratios = {
+        "pe_ttm": number(chosen.get("pe")) if chosen else None,
+        "pb": number(chosen.get("pb")) if chosen else None,
+    }
+    if (
+        roe_period_verified and comparison_aligned and not aligned
+        and preferred == 0 and same_session_close
+        and shares is not None and shares > 0 and cap is not None and cap > 0
+        and close is not None and close > 0
+        and abs(cap / shares - close) > max(0.000001, close * 0.00001)
+        and number(market.get("currentPrice")) == cap / shares
+        and any(value is not None for value in comparison_ratios.values())
+    ):
+        proof["provider_comparison_at_reported_price"] = {
+            **comparison_ratios,
+            "basis": "different_price_basis",
+            "price_vnd": cap / shares,
+            "price_timestamp": None,
+            "observed_at": observed.isoformat(),
+            "statement_ttm_end": list(end),
+            "source": "Vietcap statistics-financial and company/details",
+            "scope": "Issuer and TTM period matched. Ratios apply to the provider's observed price "
+                     "basis only. The quote timestamp is unknown; use canonical pe_ttm and pb for "
+                     "the completed analysis-date session.",
+        }
     for name, key, unit in [
         ("provider_pe_ttm_observed", "pe", "ratio"),
         ("provider_pb_observed", "pb", "ratio"),

@@ -34,32 +34,74 @@ BID_Q3_2025 = {
     "published": "2025-10-30", "pdf_page": 29, "printed_page": 26,
     "period_end": "2025-09-30", "expense_million_vnd": 925_427,
 }
+VCB_Q3_2026 = {
+    "name": "Vietcombank consolidated Q3 2026 · Note 20",
+    "url": "https://static2.vietstock.vn/vietstock/2026/11/2/20261030___vcb___bctc_hop_nhat_q3_2026.pdf",
+    "sha256": "9c69b62c629e7c4d586535c99277bbc6c4ba785d04ff765371fea07ece5daa08",
+    "published": "2026-10-30", "pdf_page": 49, "printed_page": 36,
+    "period_end": "2026-09-30", "expense_million_vnd": 1_320_133,
+}
+VCB_FY_2025 = {
+    "name": "Vietcombank audited consolidated FY 2025 · Note 31",
+    "url": (
+        "https://www.vietcombank.com.vn/-/media/Project/VCB-Sites/VCB/Nha-Dau-tu/Files/"
+        "BC-dinh-ky/BCTC/2025/20260327---VCB---BCTC-hop-nhat-kiem-toan-nam-2025.pdf"
+    ),
+    "sha256": "295f397de287f84c26dafbfa06f668604aa696a013e236253149d8547d032d1f",
+    "published": "2026-03-27", "pdf_page": 61, "printed_page": 59,
+    "period_end": "2025-12-31", "expense_million_vnd": 1_385_698,
+}
+VCB_Q3_2025_COMPARATIVE = {
+    **VCB_Q3_2026,
+    "name": "Vietcombank consolidated Q3 2026 · Note 20, 9M 2025 comparative",
+    "period_end": "2025-09-30",
+    "expense_million_vnd": 911_065,
+    "comparison_corroboration": (
+        "https://file.fpts.com.vn/FileStore2/File/2025/10/31/"
+        "20251030_-_VCB_-_CBTT_%26_BCTC_Hop_nhat_Q3.2025.pdf"
+    ),
+}
+DISCLOSURES = {
+    "BID": (BID_FY_2025, BID_Q3_2025, BID_Q3_2026),
+    "VCB": (VCB_FY_2025, VCB_Q3_2025_COMPARATIVE, VCB_Q3_2026),
+}
 METRIC = "depreciation_amortization_ttm"
 
 
 def load(ticker, asof, cache_dir, book, *, session=None):
-    if ticker != "BID" or asof < BID_Q3_2026["published"]:
+    inputs = DISCLOSURES.get(ticker)
+    if not inputs or any(source["published"] > asof for source in inputs):
         return None
+    current = inputs[-1]
+    year, month = (int(part) for part in current["period_end"].split("-")[:2])
     income = book["income"].get("quarters", [])
-    if not income or max(map(period, income)) != (2026, 3):
+    if not income or max(map(period, income)) != (year, (month + 2) // 3):
         return None
-    inputs = (BID_FY_2025, BID_Q3_2025, BID_Q3_2026)
-    for source in inputs:
+    # The current report can also supply the prior-year comparison column.
+    documents = {source["sha256"]: source for source in inputs}
+    for source in documents.values():
         verified_document(source, cache_dir, session=session, max_bytes=20_000_000)
-    fy, previous, current = (source["expense_million_vnd"] for source in inputs)
+    fy, previous, ytd = (source["expense_million_vnd"] for source in inputs)
+    restatement_note = (
+        " VCB subsequently restated FY 2025 fixed-asset balances and total operating expenses. "
+        "The restatement does not give a revised full-year depreciation amount, so this "
+        "calculation retains the originally audited annual expense."
+        if ticker == "VCB" else ""
+    )
     return {
-        "value": (fy - previous + current) * 1_000_000,
+        "value": (fy - previous + ytd) * 1_000_000,
         "unit": "VND",
-        "asof": BID_Q3_2026["period_end"],
-        "published": BID_Q3_2026["published"],
-        "source": BID_Q3_2026["url"] + "#page=30",
+        "asof": current["period_end"],
+        "published": current["published"],
+        "source": f"{current['url']}#page={current['pdf_page']}",
         "status": "available",
         "basis": "issuer_consolidated_fixed_asset_depreciation_expense",
         "formula": (
-            "BIDV consolidated fixed-asset depreciation expense, reported in million VND, "
-            "shown as a positive expense magnitude. Audited FY 2025 minus 9M 2025 plus 9M 2026. "
-            "The 9M 2025 original filing confirms the comparison amount. Use as an operating expense "
-            "note only; the bank's direct cash-flow statement does not report a D&A addback."
+            f"{ticker} consolidated fixed-asset depreciation expense, reported in million VND, "
+            "shown as a positive expense magnitude. Audited FY 2025 as originally published "
+            "minus 9M 2025 plus 9M 2026. The 9M 2025 original filing confirms the comparison amount. "
+            "Use as an operating expense note only; the bank's direct cash-flow statement does not "
+            "report a D&A addback." + restatement_note
         ),
         "inputs": [
             {**source, "coefficient": coefficient}

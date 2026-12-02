@@ -373,6 +373,18 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     if historical else "khớp số lượng hồ sơ hiện tại và vốn điều lệ"
                 )
                 text += f"Cơ sở cổ phiếu được đối chiếu riêng: {cell(shares.get('registered_shares'))} cổ phiếu đăng ký tại VSDC, mệnh giá {cell(shares.get('par_value_vnd'))} VND; {basis} báo cáo kỳ {cell(shares.get('statement_period'))}. Cổ phiếu quỹ và vốn ưu đãi được báo cáo bằng 0; không có thay đổi đăng ký sau kỳ này trong hồ sơ đã kiểm tra. Vốn hóa tính bằng giá đóng cửa chuẩn × cơ sở cổ phiếu đã đối chiếu. Chưa loại trừ mua lại chưa công bố sau kỳ báo cáo. Nguồn: {cell(share_source)}.\n\n"
+        off_basis = (q.get("valuation_reconciliation") or {}).get("provider_comparison_at_reported_price")
+        if off_basis:
+            values = [
+                f"{label} {off_basis[key]:.4g}"
+                for label, key in (("P/E", "pe_ttm"), ("P/B", "pb"))
+                if off_basis[key] is not None
+            ]
+            text += (
+                f"Vietcap ghi nhận {' và '.join(values)} ở mức giá {off_basis['price_vnd']:,.0f} VND/cp. "
+                "Các tỷ số này dùng để đối chiếu theo giá của nguồn. Định giá phiên phân tích dùng "
+                "P/E và P/B tính từ giá đóng cửa chuẩn.\n\n"
+            )
         archive = (q.get("valuation_reconciliation") or {}).get("provider_archive")
         if archive:
             text += (

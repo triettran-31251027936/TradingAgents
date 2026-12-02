@@ -85,7 +85,8 @@ def test_publication_and_identity_guard():
 def test_current_load_routes_real_tool_and_archives_source(tmp_path):
     session = Session()
     r = m.load("2026-10-30", tmp_path, now=NOW, session=session)
-    assert len(session.calls) == 2
+    assert len(session.calls) == 3
+    assert session.calls[-1] == m.OCTOBER_CREDIT_BRIEFINGS[0][1]
     assert len(list((tmp_path / "vn-macro/monetary").glob("raw_*.json"))) == 1
     result = json.loads(
         tool({"asof": "2026-10-30", "monetary_releases": r}, "vn_credit_yoy", "2026-10-30")
@@ -99,7 +100,8 @@ def test_current_load_routes_real_tool_and_archives_source(tmp_path):
 def test_historical_run_cannot_fetch_current_article_as_old_vintage(tmp_path):
     session = Session()
     r = m.load("2026-10-29", tmp_path, now=NOW, session=session)
-    assert len(session.calls) == 2
+    assert len(session.calls) == 3
+    assert session.calls[-1] == m.OCTOBER_CREDIT_BRIEFINGS[0][1]
     assert all(x["value"] is None for x in r["metrics"].values())
     m.load("2026-10-30", tmp_path, now=NOW, session=session)
     tomorrow = NOW.replace(day=31)
@@ -154,7 +156,8 @@ def test_historical_briefing_requires_same_value_period_and_dated_witness(tmp_pa
 
     session = PairedSession()
     historical = m.load("2026-10-29", tmp_path, now=NOW, session=session)
-    assert len(session.calls) == 2
+    assert len(session.calls) == 3
+    assert session.calls[-1] == m.OCTOBER_CREDIT_BRIEFINGS[0][1]
     assert historical["source_basis"] == "cross_checked_dated_briefings"
     yoy = historical["metrics"]["vn_credit_yoy"]
     if difference:
@@ -203,4 +206,37 @@ def test_october_new_deposit_rate_requires_two_dated_matching_reports(tmp_path, 
         stale = later["metrics"]["vn_new_deposit_rate"]
         assert stale["status"] == "stale" and stale["last_observation"] == {"asof": "2026-10-10", "value": fact["value"]}
         assert stale["observed_at"] == fact["observed_at"]
-        assert not any(url in offline.calls for _, url, _ in m.OCTOBER_DEPOSIT_BRIEFINGS)
+        assert m.OCTOBER_DEPOSIT_BRIEFINGS[1][1] not in offline.calls
+
+@pytest.mark.parametrize("witness_yoy", ["16,73", "16,74"])
+def test_october_credit_pair_keeps_exact_amount_and_comparison_bases(tmp_path, witness_yoy):
+    now = datetime(2026, 12, 2, 17, tzinfo=NOW.tzinfo)
+
+    class Briefings(Session):
+        def get(self, url, **kwargs):
+            for i, (published, expected_url, selector) in enumerate(m.OCTOBER_CREDIT_BRIEFINGS):
+                if url == expected_url:
+                    yoy = witness_yoy if i else "16,73"
+                    end = "năm 2025" if i else "năm trước"
+                    html = (
+                        f'<meta property="article:published_time" content="{published}T10:00:00+07:00">'
+                        f'<h1>NHNN</h1><div class="{selector[1:]}"><p>Đến ngày 14/10/2026, '
+                        'dư nợ tín dụng đối với nền kinh tế đạt 20.721.583 tỷ đồng, tăng 11,44% '
+                        f'so với cuối {end} và tăng {yoy}% so với cùng kỳ.</p></div>'
+                    )
+                    self.calls.append(url)
+                    return Response(url, html)
+            return super().get(url, **kwargs)
+
+    provider = Briefings()
+    earlier = m.load("2026-10-19", tmp_path, now=now, session=provider)
+    assert not earlier.get("october_credit_checked")
+    assert not any(url in provider.calls for _, url, _ in m.OCTOBER_CREDIT_BRIEFINGS)
+    r = m.load("2026-12-02", tmp_path, now=now, session=provider)
+    facts = [r["metrics"][key] for key in ("vn_credit_stock", "vn_credit_ytd", "vn_credit_yoy")]
+    if witness_yoy != "16,73":
+        assert all(fact["status"] == "stale" and fact["asof"] == "2026-09-30" for fact in facts)
+    else:
+        assert all(fact["status"] == "available" and fact["asof"] == "2026-10-14" for fact in facts)
+        assert [fact["value"] for fact in facts] == pytest.approx([20_721_583_000_000_000, 0.1144, 0.1673])
+        assert all(fact["published"] == "2026-10-20" for fact in facts)

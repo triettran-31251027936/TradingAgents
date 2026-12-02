@@ -47,7 +47,18 @@ OCTOBER_DEPOSIT_BRIEFINGS = (
         ".__MASTERCMS_CONTENT",
     ),
 )
-OCTOBER_DEPOSIT_DATE = date(2026, 10, 10)
+OCTOBER_CREDIT_BRIEFINGS = (
+    OCTOBER_DEPOSIT_BRIEFINGS[0],
+    (
+        "2026-10-19",
+        "https://tapchikinhtetaichinh.vn/thong-doc-yeu-cau-giam-lai-suat-thuc-chat-ngan-hang-chap-nhan-chia-se-loi-nhuan-169948.html",
+        ".__MASTERCMS_CONTENT",
+    ),
+)
+OCTOBER_PAIRS = {
+    "deposit": (OCTOBER_DEPOSIT_BRIEFINGS, "2026-10-10"),
+    "credit": (OCTOBER_CREDIT_BRIEFINGS, "2026-10-14"),
+}
 UNITS = {
     "vn_credit_stock": "VND",
     "vn_credit_ytd": "fraction",
@@ -171,7 +182,7 @@ def parse(raw, url, observed, *, corroboration=False):
     }
 
 
-def parse_october_deposit(raw, source, observed):
+def parse_october_report(raw, source, observed, kind):
     published, url, selector = source
     if len(raw.encode()) > MAX_BYTES:
         raise ValueError("Oversized October monetary release")
@@ -190,33 +201,54 @@ def parse_october_deposit(raw, source, observed):
     ):
         raise ValueError("October monetary release identity or publication date mismatch")
     text = " ".join(body.get_text(" ", strip=True).split())
-    rates = set(re.findall(
-        r"đến ngày 10/10/2026, lãi suất tiền gửi bình quân của các giao dịch phát sinh mới "
-        r"(?:ở mức|đạt) (\d{1,2},\d{2})%/năm, tăng 1,21 điểm phần trăm so với cuối năm 2025",
-        text,
-        flags=re.I,
-    ))
-    if len(rates) != 1:
-        raise ValueError("No unique October NHNN new-deposit observation")
+    if kind == "credit":
+        # Match a measured system-wide balance with both explicit comparison
+        # bases, keeping the VND bn scale. Exclude indicative targets.
+        matches = set(re.findall(
+            r"đến ngày 14/10/2026, dư nợ tín dụng đối với nền kinh tế đạt "
+            r"(\d{1,3}(?:\.\d{3}){2}) tỷ đồng, tăng (\d{1,2},\d{2})% "
+            r"so với cuối năm (?:2025|trước) và tăng (\d{1,2},\d{2})% so với cùng kỳ",
+            text,
+            flags=re.I,
+        ))
+        if len(matches) != 1:
+            raise ValueError("No unique October NHNN credit observation")
+        amount, ytd, yoy = matches.pop()
+        values = {
+            "vn_credit_stock": int(amount.replace(".", "")) * 10**9,
+            "vn_credit_ytd": float(ytd.replace(",", ".")) / 100,
+            "vn_credit_yoy": float(yoy.replace(",", ".")) / 100,
+        }
+    else:
+        rates = set(re.findall(
+            r"đến ngày 10/10/2026, lãi suất tiền gửi bình quân của các giao dịch phát sinh mới "
+            r"(?:ở mức|đạt) (\d{1,2},\d{2})%/năm, tăng 1,21 điểm phần trăm so với cuối năm 2025",
+            text,
+            flags=re.I,
+        ))
+        if len(rates) != 1:
+            raise ValueError("No unique October NHNN new-deposit observation")
+        values = {"vn_new_deposit_rate": float(rates.pop().replace(",", ".")) / 100}
     return {
         "url": url,
         "title": title.get_text(" ", strip=True),
         "published": published,
         "observed_at": observed.isoformat(),
         "sha256": hashlib.sha256(raw.encode()).hexdigest(),
-        "value": float(rates.pop().replace(",", ".")) / 100,
+        "values": values,
     }
 
 
-def read_october_deposit_pair(path, now):
+def read_october_pair(path, now, kind):
+    briefings, _ = OCTOBER_PAIRS[kind]
     if not path.is_file() or path.is_symlink():
         return []
     try:
         hashes = json.loads(path.read_text())
-        if len(hashes) != len(OCTOBER_DEPOSIT_BRIEFINGS):
+        if len(hashes) != len(briefings):
             return []
         records = []
-        for checksum, source in zip(hashes, OCTOBER_DEPOSIT_BRIEFINGS, strict=True):
+        for checksum, source in zip(hashes, briefings, strict=True):
             if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
                 return []
             archive = path.with_name("raw_" + checksum + ".json")
@@ -226,7 +258,7 @@ def read_october_deposit_pair(path, now):
             observed = datetime.fromisoformat(stored["observed_at"])
             if observed.tzinfo is None or observed > now or stored["url"] != source[1]:
                 return []
-            record = parse_october_deposit(stored["html"], source, observed)
+            record = parse_october_report(stored["html"], source, observed, kind)
             if record["sha256"] != checksum:
                 return []
             records.append(record)
@@ -256,14 +288,18 @@ def load(asof, cache_dir, *, now=None, session=None):
         "sources": [],
         "releases": [],
         "warnings": [],
-        "scope": "Selected NHNN briefings published by DIV. Homepage discovery plus curated seed; coverage/latest-release completeness not guaranteed. No daily policy rate, credit limit, individual-bank growth or historical revision archive.",
+        "scope": "Selected NHNN briefings published by DIV and paired dated accounts; coverage/latest-release completeness not guaranteed. No daily policy rate, credit limit, individual-bank growth or historical revision archive.",
     }
     if target > now.date():
         result["warnings"].append("Future monetary query withheld")
         return result
     historical = target < now.date()
-    needs_october_pair = asof >= OCTOBER_DEPOSIT_BRIEFINGS[-1][0]
-    can_replay = cached and (not needs_october_pair or cached.get("october_deposit_checked"))
+    eligible_pairs = {
+        kind: (briefings, day)
+        for kind, (briefings, day) in OCTOBER_PAIRS.items()
+        if all(source[0] <= asof for source in briefings)
+    }
+    can_replay = cached and all(f"october_{kind}_checked" in cached for kind in eligible_pairs)
     if historical and can_replay and (
         datetime.fromisoformat(cached["observed_at"]).astimezone(TZ).date() <= target
         or cached.get("source_basis") == "cross_checked_dated_briefings"
@@ -282,10 +318,12 @@ def load(asof, cache_dir, *, now=None, session=None):
         return r.text
 
     def archive(raw, record):
-        write_json(
-            path.parent / ("raw_" + record["sha256"] + ".json"),
-            {"url": record["url"], "observed_at": now.isoformat(), "html": raw},
-        )
+        receipt = path.parent / ("raw_" + record["sha256"] + ".json")
+        if not receipt.is_file() or receipt.is_symlink():
+            write_json(
+                receipt,
+                {"url": record["url"], "observed_at": record["observed_at"], "html": raw},
+            )
         result["sources"].append(
             {k: record[k] for k in ("url", "published", "observed_at", "sha256")}
         )
@@ -346,13 +384,14 @@ def load(asof, cache_dir, *, now=None, session=None):
                 )
             except (requests.RequestException, ValueError) as exc:
                 result["warnings"].append("Monetary release: " + type(exc).__name__)
-    if needs_october_pair:
+    for kind, (briefings, period_day) in eligible_pairs.items():
+        flag = f"october_{kind}_checked"
         try:
-            pair_path = path.parent / "october-deposit-pair-v1.json"
-            records = read_october_deposit_pair(pair_path, now)
+            pair_path = path.parent / f"october-{kind}-pair-v1.json"
+            records = read_october_pair(pair_path, now, kind)
             fresh = []
             if not records:
-                for source in OCTOBER_DEPOSIT_BRIEFINGS:
+                for source in briefings:
                     url = source[1]
                     response = session.get(url, timeout=(6, 15))
                     response.raise_for_status()
@@ -360,9 +399,9 @@ def load(asof, cache_dir, *, now=None, session=None):
                         raise ValueError("Unexpected October monetary response")
                     raw = response.content.decode("utf-8")
                     fresh.append(raw)
-                    records.append(parse_october_deposit(raw, source, now))
+                    records.append(parse_october_report(raw, source, now, kind))
             primary, witness = records
-            if primary["value"] != witness["value"]:
+            if primary["values"] != witness["values"]:
                 raise ValueError("October monetary observation sources disagree")
             if fresh:
                 for raw, record in zip(fresh, records, strict=True):
@@ -373,28 +412,34 @@ def load(asof, cache_dir, *, now=None, session=None):
                     {k: record[k] for k in ("url", "published", "observed_at", "sha256")}
                     for record in records
                 )
-            metric = {
-                "value": primary["value"],
-                "unit": UNITS["vn_new_deposit_rate"],
-                "asof": OCTOBER_DEPOSIT_DATE.isoformat(),
-                "source": primary["url"],
-                "published": witness["published"],
-                "observed_at": max(primary["observed_at"], witness["observed_at"]),
-                "source_sha256": primary["sha256"],
-                "corroborating_source": witness["url"],
-                "corroborating_sha256": witness["sha256"],
-                "status": "available",
-                "formula": "NHNN observation reported at two dated briefings; exact annualized "
-                           "percentage / 100. Use only after both reports were public. "
-                           "New-deposit average is NOT a policy rate.",
-            }
+            facts = {}
+            for alias, value in primary["values"].items():
+                scope = (
+                    "System-wide credit outstanding; YTD and YoY denominators are distinct."
+                    if kind == "credit" else "New-deposit average is NOT a policy rate."
+                )
+                facts[alias] = {
+                    "value": value,
+                    "unit": UNITS[alias],
+                    "asof": period_day,
+                    "source": primary["url"],
+                    "published": max(primary["published"], witness["published"]),
+                    "observed_at": max(primary["observed_at"], witness["observed_at"]),
+                    "source_sha256": primary["sha256"],
+                    "corroborating_source": witness["url"],
+                    "corroborating_sha256": witness["sha256"],
+                    "status": "available",
+                    "formula": "NHNN observation matched across two dated reports. "
+                               "Use only after both reports were public. " + scope,
+                }
             result["releases"].append({
-                **{k: v for k, v in primary.items() if k != "value"},
-                "metrics": {"vn_new_deposit_rate": metric}, "conflicts": [],
+                **{k: v for k, v in primary.items() if k != "values"},
+                "metrics": facts, "conflicts": [],
             })
-            result["october_deposit_checked"] = True
+            result[flag] = True
         except (OSError, ValueError, requests.RequestException) as exc:
-            result["warnings"].append("October NHNN new-deposit pair: " + type(exc).__name__)
+            result[flag] = False
+            result["warnings"].append(f"October NHNN {kind} pair: {type(exc).__name__}")
     for alias in UNITS:
         if any(alias in r["conflicts"] for r in result["releases"]):
             continue
@@ -417,6 +462,7 @@ def load(asof, cache_dir, *, now=None, session=None):
                 "formula": metric["formula"] + "; older than 62 days, withheld",
             }
         result["metrics"][alias] = metric
+    result["sources"] = list({(row["url"], row["sha256"]): row for row in result["sources"]}.values())
     result["observed_at"] = now.isoformat()
     if not result["releases"] and cached:
         return with_last_observations({

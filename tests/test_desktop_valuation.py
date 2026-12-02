@@ -95,6 +95,16 @@ def test_provider_share_count_and_ttm_roe_do_not_depend_on_quote(code, ratio_typ
     assert result["provider_roe_ttm_observed"]["value"] == expected
     assert result["provider_pe_ttm_observed"]["value"] is None
     assert result["provider_pb_observed"]["value"] is None
+    comparison = proof.get("provider_comparison_at_reported_price")
+    if expected is None:
+        assert comparison is None
+    else:
+        assert comparison["pe_ttm"] == raw["data"][0]["pe"]
+        assert comparison["pb"] == raw["data"][0]["pb"]
+        assert comparison["price_vnd"] == 11
+        assert comparison["basis"] == "different_price_basis"
+        assert comparison["price_timestamp"] is None
+        assert result["pe_ttm"]["value"] == 10
 
 
 @pytest.mark.parametrize(

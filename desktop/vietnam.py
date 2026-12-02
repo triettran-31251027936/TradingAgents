@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 55
+VERSION = 56
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1014,14 +1014,14 @@ def load(
         from desktop.applicability import apply_bank, missing as missing_metrics
 
         apply_bank(metrics, bank_proof)
-        if bank_proof and ticker == "BID":
+        if bank_proof:
             from desktop.depreciation_notes import METRIC, load as load_depreciation
 
             if metrics[METRIC]["value"] is None:
                 try:
                     depreciation = load_depreciation(ticker, asof, cache_dir, book)
                 except (OSError, ValueError, requests.RequestException) as exc:
-                    warnings.append("BIDV depreciation disclosures: " + type(exc).__name__)
+                    warnings.append(f"{ticker} depreciation disclosures: {type(exc).__name__}")
                 else:
                     if depreciation:
                         metrics[METRIC] = depreciation

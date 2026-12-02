@@ -194,7 +194,7 @@ def test_bid_depreciation_requires_published_sources_and_the_matching_financial_
     )
     book = {"income": {"quarters": [{"yearReport": 2026, "lengthReport": 3}]}}
     assert depreciation_notes.load("BID", "2026-10-29", tmp_path, book) is None
-    assert depreciation_notes.load("VCB", "2026-10-30", tmp_path, book) is None
+    assert depreciation_notes.load("ACB", "2026-10-30", tmp_path, book) is None
     assert not observed
     record = depreciation_notes.load("BID", "2026-10-30", tmp_path, book)
     assert len(observed) == 3 and record["asof"] == "2026-09-30"
@@ -204,3 +204,20 @@ def test_bid_depreciation_requires_published_sources_and_the_matching_financial_
     book["income"]["quarters"][0]["lengthReport"] = 4
     assert depreciation_notes.load("BID", "2027-01-30", tmp_path, book) is None
     assert len(observed) == 3
+
+
+def test_vcb_depreciation_uses_fy_and_two_same_basis_nine_month_columns(tmp_path, monkeypatch):
+    from desktop import depreciation_notes
+
+    documents = []
+    monkeypatch.setattr(
+        depreciation_notes, "verified_document", lambda source, *_args, **_kw: documents.append(source)
+    )
+    book = {"income": {"quarters": [{"yearReport": 2026, "lengthReport": 3}]}}
+    assert depreciation_notes.load("VCB", "2026-10-29", tmp_path, book) is None
+    assert not documents
+    result = depreciation_notes.load("VCB", "2026-12-02", tmp_path, book)
+    assert result["value"] == 1_794_766_000_000 and result["asof"] == "2026-09-30"
+    assert len(documents) == 2 and len(result["inputs"]) == 3
+    assert [item["coefficient"] for item in result["inputs"]] == [1, -1, 1]
+    assert result["inputs"][1]["comparison_corroboration"]
