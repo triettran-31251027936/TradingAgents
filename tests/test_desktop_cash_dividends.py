@@ -68,9 +68,13 @@ def test_rights_listing_filters_dates_without_assuming_sort_order(tmp_path, monk
 
     observed = datetime(2026, 7, 1, 10, tzinfo=TZ)
     data = cash_dividends.load("VHM", "2026-07-01", tmp_path, now=observed, session=SimpleNamespace(get=get))
-    assert calls == ["https://vsdc.vn/ad/197086"]
+    assert calls == ["https://vsdc.vn/ad/197086", "https://vsdc.vn/ad/124"]
     assert data["status"] == "available"
     assert data["records"][0]["cash_vnd_per_eligible_share"] == 6000
+    assert data["stock_rights"]["unverified_record_dates"] == ["2026-06-01"]
+    assert cash_dividends.rebase_entitlements(
+        data["records"], {"registration_history": []}, data["stock_rights"], "2026-07-01",
+    ) == (6000, None)
 
 
 def test_announced_stock_right_stays_out_of_realized_share_basis(tmp_path, monkeypatch):
@@ -106,10 +110,48 @@ def test_announced_stock_right_stays_out_of_realized_share_basis(tmp_path, monke
     row, = upcoming["records"]
     assert row["issued"] / row["held"] == pytest.approx(0.179636)
     assert row["record_date"] == "2026-12-09"
-    assert data["status"] == "empty_sample" and not data["records"] and "stock_rights" not in data
+    assert data["status"] == "empty_sample" and not data["records"] and not data["stock_rights"]["records"]
     historical = cash_dividends.load("BID", "2026-11-30", tmp_path, now=observed, session=session)
     assert historical["upcoming_stock_rights"]["status"] == "empty_sample"
     assert historical["upcoming_stock_rights"]["records"] == []
+
+
+def test_ordinary_bonus_issue_is_retained_without_cash_dividends(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from desktop import cash_dividends
+
+    title = "VIC: Thực hiện quyền nhận cổ phiếu phát hành để tăng vốn cổ phần từ nguồn vốn chủ sở hữu"
+    listing = f"""
+    <div id="divlistArticlesTCPH_THQ"><table><tbody>
+      <tr><td>1</td><td>08/12/2025</td><td><a href="/vi/ad1/189626">{title}</a></td></tr>
+    </tbody></table></div>
+    """
+    notice = f"""
+    <h3 class="title-category">{title}</h3>
+    <div class="time-newstcph">Cập nhật ngày 28/11/2025 - 17:09:01</div>
+    <div class="content-category">
+    Mã chứng khoán: VIC Mã ISIN: VN000000VIC9 Ngày đăng ký cuối cùng: 08/12/2025
+    Tỷ lệ thực hiện: + Đối với cổ phiếu phổ thông: 1:1 (1 cổ phiếu được nhận 1 cổ phiếu mới)
+    + Đối với cổ phiếu ưu đãi: Không thuộc đối tượng được thực hiện quyền đợt này.
+    </div>
+    """
+    monkeypatch.setattr(cash_dividends, "fetch_registry", lambda *_: ("https://vsdc.vn/vi/s-detail/535", listing))
+    monkeypatch.setattr(cash_dividends, "parse", lambda *_: {"isin": "VN000000VIC9"})
+
+    def get(url, **kwargs):
+        assert url == "https://vsdc.vn/vi/ad1/189626"
+        return SimpleNamespace(url=url, content=notice.encode(), text=notice, raise_for_status=lambda: None)
+
+    observed = datetime(2026, 12, 2, 21, tzinfo=TZ)
+    data = cash_dividends.load("VIC", "2026-12-02", tmp_path, now=observed, session=SimpleNamespace(get=get))
+    rights = data["stock_rights"]
+    row, = rights["records"]
+    assert rights["status"] == "available" and not rights["warnings"]
+    assert (row["held"], row["issued"], row["eligible_share_class"]) == (1, 1, "ordinary")
+    assert row["capitalization"] and row["record_date"] == "2025-12-08"
+    assert data["status"] == "empty_sample" and "balance_notice" not in rights
+    assert cash_dividends.trailing_yield(data, {}, {}, {})["value"] is None
 
 
 @pytest.mark.parametrize("repeat_last", [False, True])

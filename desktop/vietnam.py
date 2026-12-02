@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 60
+VERSION = 61
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1373,7 +1373,7 @@ def load(
                     "status": "available",
                 }
                 for name, rights in (
-                    ("Công bố cổ tức bằng cổ phiếu · VSDC", stock_rights),
+                    ("Công bố quyền nhận cổ phiếu đã chốt · VSDC", stock_rights),
                     ("Công bố quyền nhận cổ phiếu sắp tới · VSDC", upcoming),
                 )
                 for row in rights.get("records", [])

@@ -367,17 +367,23 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"· thanh toán dự kiến {cell(row['scheduled_payment_date'])} "
                     f"· {cell(row['url'])}\n"
                 )
-            upcoming = dividends.get("upcoming_stock_rights", {})
-            if upcoming.get("records"):
-                text += "\n### Quyền nhận cổ phiếu sắp tới · VSDC\n\n"
-                text += "Tỷ lệ theo công bố. Định giá và lợi suất tiền mặt dùng số cổ phiếu đã đăng ký theo kỳ phân tích.\n\n"
-                for row in upcoming["records"]:
-                    ratio = f"{row['issued'] / row['held']:.4%}".replace(".", ",")
+            for key, title in (
+                ("stock_rights", "Quyền nhận cổ phiếu đã chốt"),
+                ("upcoming_stock_rights", "Quyền nhận cổ phiếu sắp tới"),
+            ):
+                rights = dividends.get(key, {})
+                if not rights.get("records") and rights.get("status") != "partial":
+                    continue
+                text += f"\n### {title} · VSDC\n\n"
+                text += "Tỷ lệ theo thông báo chốt quyền. Số cổ phiếu đăng ký xác định theo công bố kết quả đăng ký.\n\n"
+                for row in rights["records"]:
+                    ratio = f"{100 * row['issued'] / row['held']:.4f}".rstrip("0").rstrip(".").replace(".", ",") + "%"
+                    eligibility = " · cổ phiếu phổ thông" if row.get("eligible_share_class") == "ordinary" else ""
                     text += (
                         f"- Công bố {cell(row['published'][:10])} · chốt quyền {cell(row['record_date'])} "
-                        f"· tỷ lệ {ratio} · {cell(row['url'])}\n"
+                        f"· tỷ lệ {ratio}{eligibility} · {cell(row['url'])}\n"
                     )
-                if upcoming.get("status") == "partial":
+                if rights.get("status") == "partial":
                     text += "\nNguồn chỉ bao phủ một phần thông báo.\n"
         news_coverage = q.get("news_coverage")
         if news_coverage:

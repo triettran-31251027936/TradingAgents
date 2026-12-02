@@ -355,12 +355,13 @@ class Runtime:
                 text += "\nBANK ACCOUNTING: Metrics marked not_applicable are excluded industrial definitions, not missing bank observations; do not reconstruct them or treat them as zero. Use bank-specific NII, TOI, signed expenses, gross/net loans, provisions and customer deposits. bank_accounting_loan_deposit_ratio is NOT the SBV regulatory LDR; do not compare it with a regulatory cap. bank_provider_* are current observed provider ratios with unverified denominator/lookback, not independently reconstructed NIM/NPL/CASA. Preserve accounting signs; a negative provider CIR/provision ratio is not negative economic cost. Do not infer CASA, NPL groups, earning assets, risk-weighted assets or CAR from industrial statement fields.\n"
             if self.quant.get("share_registry"):
                 text += "\nSHARE BASIS: VSDC registered shares alone are NOT outstanding shares or free float. derived_from_reconciled_share_snapshot uses the canonical close, current registration/broker counts and reported charter/zero treasury/zero preferred. A later registration requires a validated stock_dividend_bridge. derived_from_dated_registration_notice uses the separately anchored historical close and the dated VSDC notice matched to reported charter/zero treasury/zero preferred. A stock_dividend_bridge, when present, adds the sole dated VSDC stock dividend to the shares reconciled at statement period-end after verifying the issuer capital change and its publication date; it does not increase reported total equity. This basis does not use current broker counts. State the financial-statement period and latest-reported share basis; undisclosed later buybacks are not ruled out. A provider quote mismatch remains visible and provider P/E/P/B cannot be substituted for the calculated ratios.\n"
-            upcoming = (self.quant.get("cash_dividends") or {}).get("upcoming_stock_rights", {})
-            if upcoming.get("records"):
+            dividends = self.quant.get("cash_dividends") or {}
+            if any(dividends.get(key, {}).get("records") for key in ("stock_rights", "upcoming_stock_rights")):
                 text += (
-                    "\nUPCOMING STOCK DISTRIBUTIONS: VSDC notices describe announced rights with future record dates. "
-                    "The ratio is issued divided by held. State the publication and record dates. "
-                    "Keep these rights separate from currently registered shares and trailing cash yield.\n"
+                    "\nSTOCK DISTRIBUTIONS: VSDC notices describe announced rights with completed and future record dates. "
+                    "The ratio is issued divided by held. State the publication and record dates and any eligible share class. "
+                    "A notice verifies the entitlement terms only. Verify registration separately. "
+                    "For cash yield use the reconciled cash-dividend metric.\n"
                 )
             if self.quant.get("valuation_reconciliation", {}).get("provider_comparison_at_reported_price"):
                 text += (

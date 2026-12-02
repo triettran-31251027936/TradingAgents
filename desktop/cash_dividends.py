@@ -48,7 +48,8 @@ def stock_title(title, ticker):
 
 def capitalization_title(title):
     return bool(re.search(
-        r"phát hành cổ phiếu để tăng vốn (?:cổ phần|điều lệ) từ nguồn vốn chủ sở hữu",
+        r"(?:phát hành cổ phiếu để|nhận cổ phiếu phát hành (?:để|do thực hiện))"
+        r" tăng vốn (?:cổ phần|điều lệ) từ nguồn vốn chủ sở hữu",
         title, re.I,
     ))
 
@@ -73,10 +74,13 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
         "sha256": hashlib.sha256(str(page).encode()).hexdigest(),
     }
     if stock:
-        ratio = re.findall(r"Tỷ lệ thực hiện:\s*(\d+)\s*:\s*(\d+(?:,\d{1,6})?)(?![\d.,])", body, re.I)
+        ratio = re.findall(
+            r"Tỷ lệ thực hiện:\s*(?:(?:\+\s*)?(Đối với cổ phiếu phổ thông):\s*)?"
+            r"(\d+)\s*:\s*(\d+(?:,\d{1,6})?)(?![\d.,])", body, re.I,
+        )
         if len(ratio) != 1:
             raise ValueError("Stock entitlement requires one unambiguous ratio")
-        held, issued_text = ratio[0]
+        ordinary, held, issued_text = ratio[0]
         whole, _, fractional = issued_text.partition(",")
         held, issued = int(held) * 10 ** len(fractional), int(whole + fractional)
         if min(held, issued) <= 0:
@@ -84,6 +88,7 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
         return {
             **common, "held": held, "issued": issued,
             "capitalization": capitalization_title(title),
+            **({"eligible_share_class": "ordinary"} if ordinary else {}),
             "fractional_round_down": bool(re.search(
                 r"làm tròn xuống đến hàng đơn vị.{0,125}phần lẻ.{0,125}hủy bỏ", body, re.I,
             )),
@@ -102,9 +107,10 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
 
 
 def _stock_notices(candidates, ticker, isin, cutoff, session):
-    rights = {"records": [], "warnings": []}
+    rights = {"records": [], "warnings": [], "unverified_record_dates": []}
     if len(candidates) > MAX_NOTICES:
         rights["warnings"].append("VSDC stock-dividend notice limit reached")
+        rights["unverified_record_dates"].extend(day.isoformat() for _, day in candidates[MAX_NOTICES:])
     for url, day in candidates[:MAX_NOTICES]:
         try:
             raw = response_text(session.get(url, timeout=(8, 20)))
@@ -113,6 +119,7 @@ def _stock_notices(candidates, ticker, isin, cutoff, session):
                 rights["records"].append({**notice, "url": url})
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             rights["warnings"].append("VSDC stock-dividend notice withheld: " + type(exc).__name__)
+            rights["unverified_record_dates"].append(day.isoformat())
     return rights
 
 
@@ -122,7 +129,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v6.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v7.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():
@@ -205,18 +212,30 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                     result["records"].append({**notice, "url": url})
             except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
                 result["warnings"].append("VSDC cash-dividend notice withheld: " + type(exc).__name__)
-        if result["records"]:
-            first_cash = min(row["record_date"] for row in result["records"])
-            relevant = [(url, day) for url, day in stock_candidates.items() if day.isoformat() >= first_cash]
-            stock_rights = _stock_notices(relevant, ticker, identity["isin"], cutoff, session)
-            if stock_rights["records"] and not stock_rights["warnings"]:
-                try:
-                    balance, _ = _dated_registration(page, identity, ticker, asof, session)
-                    if datetime.fromisoformat(balance["notice_published"]) <= cutoff:
-                        stock_rights["balance_notice"] = balance
-                except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-                    stock_rights["warnings"].append("VSDC stock-dividend registration unconfirmed: " + type(exc).__name__)
-            result["stock_rights"] = stock_rights
+        stock_rights = _stock_notices(
+            sorted(stock_candidates.items(), key=lambda item: item[1], reverse=True), ticker, identity["isin"], cutoff, session,
+        )
+        stock_rights["warnings"].extend(listing_warnings)
+        stock_rights["status"] = (
+            "partial" if stock_rights["warnings"] else "available" if stock_rights["records"] else "empty_sample"
+        )
+        stock_rights["scope"] = (
+            "Published VSDC stock distributions with record dates in the previous 365 days. "
+            "Ratios and record dates describe the notices. The notices do not verify the resulting registered balance."
+        )
+        first_cash = min((row["record_date"] for row in result["records"]), default=None)
+        if (
+            first_cash
+            and any(row["record_date"] >= first_cash for row in stock_rights["records"])
+            and not any(day >= first_cash for day in stock_rights["unverified_record_dates"])
+        ):
+            try:
+                balance, _ = _dated_registration(page, identity, ticker, asof, session)
+                if datetime.fromisoformat(balance["notice_published"]) <= cutoff:
+                    stock_rights["balance_notice"] = balance
+            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                stock_rights["registration_warning"] = "VSDC stock-dividend registration unconfirmed: " + type(exc).__name__
+        result["stock_rights"] = stock_rights
         upcoming = _stock_notices(
             sorted(upcoming_candidates.items(), key=lambda item: item[1]), ticker, identity["isin"], cutoff, session,
         )
@@ -261,8 +280,9 @@ def rebase_entitlements(rows, registry, rights, asof):
         event for event in registry["registration_history"]
         if event["change"] != 0 and first <= event["date"] <= asof
     ]
-    notices = rights.get("records", [])
-    if rights.get("warnings"):
+    notices = [row for row in rights.get("records", []) if first <= row["record_date"] <= asof]
+    unverified = rights.get("unverified_record_dates")
+    if (any(first <= day <= asof for day in unverified) if unverified is not None else rights.get("warnings")):
         raise ValueError("Stock-dividend rights could not be verified")
     if not changes and not notices:
         return sum(row["cash_vnd_per_eligible_share"] for row in rows), None
@@ -282,6 +302,7 @@ def rebase_entitlements(rows, registry, rights, asof):
     if (
         balance.get("notice_registration_change") != event
         or not matching_reason
+        or notice.get("eligible_share_class") == "ordinary"
         or type(change) is not int or not 0 < change < after
         or not first < record < event["date"] <= balance["notice_published"][:10] <= asof
         or any(record <= row["record_date"] <= event["date"] for row in rows)
