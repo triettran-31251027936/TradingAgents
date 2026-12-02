@@ -27,7 +27,7 @@ SCOPE = (
     "Payment dates are scheduled; later amendments or realized payments are not verified. "
     "Amounts use the shares eligible at each record date, before tax and without corporate-action adjustment."
 )
-MAX_PAGES = 5
+MAX_PAGES = 20
 MAX_NOTICES = 12
 
 
@@ -122,7 +122,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v5.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v6.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():
@@ -146,12 +146,20 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
         stock_candidates = {}
         upcoming_candidates = {}
         listing_warnings = []
+        seen_pages = set()
+        rows_reviewed = 0
         for index in range(1, MAX_PAGES + 1):
             table = listing.select_one("table")
             if table is None:
                 raise ValueError("Missing VSDC corporate-rights table")
-            for row in table.select("tbody tr"):
-                cells = row.find_all("td", recursive=False)
+            entries = [row.find_all("td", recursive=False) for row in table.select("tbody tr")]
+            page_key = tuple(tuple(text(cell) for cell in cells[1:]) for cells in entries)
+            if page_key in seen_pages:
+                listing_warnings.append("VSDC corporate-rights pagination repeated a page")
+                break
+            seen_pages.add(page_key)
+            rows_reviewed += len(entries)
+            for cells in entries:
                 if len(cells) != 3:
                     raise ValueError("Invalid VSDC corporate-rights row")
                 day = datetime.strptime(text(cells[1]), "%d/%m/%Y").date()
@@ -184,6 +192,8 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                 headers=headers, timeout=(8, 20),
             ))
             listing = BeautifulSoup(fragment, "html.parser")
+        result["listing_pages_reviewed"] = len(seen_pages)
+        result["listing_rows_reviewed"] = rows_reviewed
         result["warnings"].extend(listing_warnings)
         if len(candidates) > MAX_NOTICES:
             result["warnings"].append("VSDC cash-dividend notice limit reached")

@@ -112,6 +112,38 @@ def test_announced_stock_right_stays_out_of_realized_share_basis(tmp_path, monke
     assert historical["upcoming_stock_rights"]["records"] == []
 
 
+@pytest.mark.parametrize("repeat_last", [False, True])
+def test_rights_history_scans_past_five_pages_and_detects_a_repeat(tmp_path, monkeypatch, repeat_last):
+    from types import SimpleNamespace
+
+    from desktop import cash_dividends
+
+    def page(i):
+        next_button = '<span id="next">&gt;</span>' if i < 7 else ""
+        return (
+            '<div id="divlistArticlesTCPH_THQ"><table><tbody>'
+            f'<tr><td>1</td><td>01/06/2026</td><td><a href="/ad/{i}">VIC: Quyền {i}</a></td></tr>'
+            f'</tbody></table>{next_button}</div>'
+        )
+
+    monkeypatch.setattr(cash_dividends, "fetch_registry", lambda *_: ("https://vsdc.vn/vi/s-detail/535", page(1)))
+    monkeypatch.setattr(cash_dividends, "parse", lambda *_: {"isin": "VN000000VIC9"})
+    requested = []
+
+    def post(url, json, **kwargs):
+        i = json["CurrentPage"]
+        requested.append(i)
+        fragment = page(6 if repeat_last and i == 7 else i)
+        return SimpleNamespace(url=url, content=fragment.encode(), text=fragment, raise_for_status=lambda: None)
+
+    slot = datetime(2026, 7, 1, 10, tzinfo=TZ)
+    result = cash_dividends.load("VIC", "2026-07-01", tmp_path, now=slot, session=SimpleNamespace(post=post))
+    assert requested == [2, 3, 4, 5, 6, 7]
+    assert result["listing_pages_reviewed"] == result["listing_rows_reviewed"] == (6 if repeat_last else 7)
+    assert result["status"] == ("partial" if repeat_last else "empty_sample")
+    assert result["records"] == []
+
+
 def test_trailing_yield_requires_stable_share_count_and_same_day_anchored_close():
     from desktop.cash_dividends import trailing_yield
 

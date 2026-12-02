@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 59
+VERSION = 60
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1051,6 +1051,20 @@ def load(
                 metrics.update(issuer_earnings.metrics(earnings_notes))
                 missing = missing_metrics(metrics)
                 sources.append(earnings_notes["source"])
+        operating_disclosure = {}
+        if not prices_only and metrics["operating_profit_ttm"]["value"] is None and not bank_proof:
+            from desktop import operating_disclosures
+
+            try:
+                operating_disclosure = operating_disclosures.load(ticker, asof, cache_dir, book)
+            except (OSError, ValueError, requests.RequestException) as exc:
+                warnings.append(f"{ticker} operating disclosure: {type(exc).__name__}")
+            if operating_disclosure:
+                metrics.update(operating_disclosures.metrics(operating_disclosure))
+                for key in ("operating_profit_ttm", "operating_margin_ttm"):
+                    if metrics[key]["value"] is None:
+                        metrics[key]["formula"] += " See published nine-month data in operating_disclosure."
+                sources.append(operating_disclosure["source"])
         from desktop.financial_metrics import reconcile
 
         reconciliation = {
@@ -1060,7 +1074,7 @@ def load(
                 if any(
                     term in book[kind]["fields"][key].lower()
                     for term in (
-                        "net sales", "operating activities", "purchases of fixed",
+                        "net sales", "operating profit/(loss)", "operating activities", "purchases of fixed",
                         "accounting profit/(loss) before tax", "interest expenses",
                         "interest paid", "depreciation and amortization",
                     )
@@ -1407,6 +1421,7 @@ def load(
             "bank_reconciliation": bank_proof,
             "debt_notes": debt_notes,
             "earnings_notes": earnings_notes,
+            "operating_disclosure": operating_disclosure,
             "cash_dividends": cash_dividend_evidence,
             "missing": missing,
             "warnings": warnings,
@@ -1520,6 +1535,8 @@ def capsule(bundle, *, compact=False):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):
         decoded["earnings_notes"] = bundle["earnings_notes"]
+    if bundle.get("operating_disclosure"):
+        decoded["operating_disclosure"] = bundle["operating_disclosure"]
     if bundle.get("debt_notes"):
         decoded["debt_notes"] = bundle["debt_notes"]
     canonical = bundle.get("metrics", {})

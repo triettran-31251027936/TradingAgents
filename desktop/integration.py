@@ -165,6 +165,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "bank_reconciliation": quant.get("bank_reconciliation", {}),
             "debt_notes": quant.get("debt_notes", {}),
             "earnings_notes": quant.get("earnings_notes", {}),
+            "operating_disclosure": quant.get("operating_disclosure", {}),
             "cash_dividends": quant.get("cash_dividends", {}),
         }
     if runtime:
@@ -282,6 +283,20 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 "Có điều chỉnh cổ tức ưu đãi và mua lại cổ phần ưu đãi của công ty con. "
                 f"Thuyết minh {earnings['note']}, trang PDF {earnings['pdf_page']}.\n\n"
             )
+        operating = q.get("operating_disclosure") or {}
+        if operating.get("status") == "available":
+            text += "\n### Kết quả hoạt động hợp nhất chín tháng\n\n"
+            text += "| Kỳ kết thúc | Doanh thu thuần (VND) | Lợi nhuận hoạt động (VND) | Biên lợi nhuận |\n|---|---:|---:|---:|\n"
+            for row in operating["periods"]:
+                label = cell(row["period_end"]) + (" (trình bày lại)" if row["restated"] else "")
+                margin = f"{row['operating_margin']:.2%}".replace(".", ",")
+                text += f"| {label} | {row['net_sales_vnd']:,} | {row['operating_profit_vnd']:,} | {margin} |\n"
+            source = operating["source"]
+            text += (
+                "\nLợi nhuận hoạt động gồm thu nhập và chi phí tài chính theo cách trình bày của doanh nghiệp. "
+                "Các kỳ chín tháng lấy từ cùng một báo cáo. "
+                f"[Báo cáo gốc, mã số 10 và 30]({source['url']}#page={source['pdf_page']})\n\n"
+            )
         notes = q.get("debt_notes") or {}
         if notes.get("status") == "available":
             text += "\n### Số dư trái phiếu theo tháng đáo hạn công bố\n\n"
@@ -341,6 +356,11 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 "Số tiền theo cổ phiếu đủ điều kiện tại ngày chốt quyền, trước thuế. "
                 "Ngày thanh toán theo lịch công bố.\n\n"
             )
+            if dividends.get("listing_pages_reviewed"):
+                text += (
+                    f"Đã rà {dividends['listing_pages_reviewed']} trang với "
+                    f"{dividends['listing_rows_reviewed']} dòng trong danh mục quyền VSDC.\n\n"
+                )
             for row in dividends["records"]:
                 text += (
                     f"- {cell(row['record_date'])} · {row['cash_vnd_per_eligible_share']:,} VND/cp "

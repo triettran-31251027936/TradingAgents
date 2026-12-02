@@ -227,6 +227,7 @@ class Runtime:
         names = (
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
+            "operating_disclosure",
         )
         return {
             "role": role,
@@ -336,6 +337,12 @@ class Runtime:
                     "\nlatest_financial_statements supplies the full labelled numeric fields of the "
                     "latest published period per statement and frequency. Use the original tools for "
                     "older periods. Respect publication dates and the stated cash-flow representation.\n"
+                )
+            if self.quant.get("operating_disclosure"):
+                text += (
+                    "\nUse the issuer's comparable nine-month operating results in operating_disclosure, "
+                    "including the restated previous-year column. Report them with their stated periods. "
+                    "A same-basis full-year 2025 value is needed to roll forward a comparable TTM.\n"
                 )
             if "net_borrowings" in self.quant["metrics"]:
                 text += (
