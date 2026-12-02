@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 57
+VERSION = 58
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1346,16 +1346,21 @@ def load(
                 for row in cash_dividend_evidence["records"]
             )
             stock_rights = cash_dividend_evidence.get("stock_rights", {})
+            upcoming = cash_dividend_evidence.get("upcoming_stock_rights", {})
             sources.extend(
                 {
-                    "name": "Công bố cổ tức bằng cổ phiếu · VSDC",
+                    "name": name,
                     "url": row["url"],
                     "published": row["published"],
                     "retrieved_at": cash_dividend_evidence["observed_at"],
                     "sha256": row["sha256"],
                     "status": "available",
                 }
-                for row in stock_rights.get("records", [])
+                for name, rights in (
+                    ("Công bố cổ tức bằng cổ phiếu · VSDC", stock_rights),
+                    ("Công bố quyền nhận cổ phiếu sắp tới · VSDC", upcoming),
+                )
+                for row in rights.get("records", [])
             )
             if balance := stock_rights.get("balance_notice"):
                 sources.append({

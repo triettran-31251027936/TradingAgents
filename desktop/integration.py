@@ -347,6 +347,18 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"· thanh toán dự kiến {cell(row['scheduled_payment_date'])} "
                     f"· {cell(row['url'])}\n"
                 )
+            upcoming = dividends.get("upcoming_stock_rights", {})
+            if upcoming.get("records"):
+                text += "\n### Quyền nhận cổ phiếu sắp tới · VSDC\n\n"
+                text += "Tỷ lệ theo công bố. Định giá và lợi suất tiền mặt dùng số cổ phiếu đã đăng ký theo kỳ phân tích.\n\n"
+                for row in upcoming["records"]:
+                    ratio = f"{row['issued'] / row['held']:.4%}".replace(".", ",")
+                    text += (
+                        f"- Công bố {cell(row['published'][:10])} · chốt quyền {cell(row['record_date'])} "
+                        f"· tỷ lệ {ratio} · {cell(row['url'])}\n"
+                    )
+                if upcoming.get("status") == "partial":
+                    text += "\nNguồn chỉ bao phủ một phần thông báo.\n"
         news_coverage = q.get("news_coverage")
         if news_coverage:
             text += (

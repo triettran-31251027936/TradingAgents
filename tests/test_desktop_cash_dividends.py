@@ -73,6 +73,45 @@ def test_rights_listing_filters_dates_without_assuming_sort_order(tmp_path, monk
     assert data["records"][0]["cash_vnd_per_eligible_share"] == 6000
 
 
+def test_announced_stock_right_stays_out_of_realized_share_basis(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from desktop import cash_dividends
+
+    title = "BID: Phát hành cổ phiếu để chi trả cổ tức từ nguồn lợi nhuận năm 2023"
+    page = f"""
+    <div id="divlistArticlesTCPH_THQ"><table><tbody>
+      <tr><td>1</td><td>09/12/2026</td><td><a href="/ad/203357">{title}</a></td></tr>
+    </tbody></table></div>
+    """
+    notice = f"""
+    <h3 class="title-category">{title}</h3>
+    <div class="time-newstcph">Cập nhật ngày 01/12/2026 - 09:53:38</div>
+    <div class="content-category">
+    Mã chứng khoán: BID Mã ISIN: VN000000BID9 Ngày đăng ký cuối cùng: 09/12/2026
+    Tỷ lệ thực hiện: 100:17,9636
+    </div>
+    """
+    monkeypatch.setattr(cash_dividends, "fetch_registry", lambda *_: ("https://vsdc.vn/vi/s-detail/2015", page))
+    monkeypatch.setattr(cash_dividends, "parse", lambda *_: {"isin": "VN000000BID9"})
+
+    def get(url, **kwargs):
+        return SimpleNamespace(url=url, content=notice.encode(), text=notice, raise_for_status=lambda: None)
+
+    observed = datetime(2026, 12, 2, 21, tzinfo=TZ)
+    session = SimpleNamespace(get=get)
+    data = cash_dividends.load("BID", "2026-12-02", tmp_path, now=observed, session=session)
+    upcoming = data["upcoming_stock_rights"]
+    assert upcoming["status"] == "available"
+    row, = upcoming["records"]
+    assert row["issued"] / row["held"] == pytest.approx(0.179636)
+    assert row["record_date"] == "2026-12-09"
+    assert data["status"] == "empty_sample" and not data["records"] and "stock_rights" not in data
+    historical = cash_dividends.load("BID", "2026-11-30", tmp_path, now=observed, session=session)
+    assert historical["upcoming_stock_rights"]["status"] == "empty_sample"
+    assert historical["upcoming_stock_rights"]["records"] == []
+
+
 def test_trailing_yield_requires_stable_share_count_and_same_day_anchored_close():
     from desktop.cash_dividends import trailing_yield
 

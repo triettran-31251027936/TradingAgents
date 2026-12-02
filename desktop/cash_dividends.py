@@ -1,4 +1,4 @@
-"""Published VSDC cash-dividend notices, indexed by shareholder record date."""
+"""Published VSDC dividend notices, indexed by shareholder record date."""
 
 import hashlib
 import json
@@ -41,7 +41,8 @@ def cash_title(title, ticker):
 
 def stock_title(title, ticker):
     return title.startswith(ticker + ":") and (
-        bool(re.search(r"cổ tức.*bằng cổ phiếu", title, re.I)) or capitalization_title(title)
+        bool(re.search(r"cổ tức.*bằng cổ phiếu|phát hành cổ phiếu để chi trả cổ tức", title, re.I))
+        or capitalization_title(title)
     )
 
 
@@ -100,13 +101,28 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
     }
 
 
+def _stock_notices(candidates, ticker, isin, cutoff, session):
+    rights = {"records": [], "warnings": []}
+    if len(candidates) > MAX_NOTICES:
+        rights["warnings"].append("VSDC stock-dividend notice limit reached")
+    for url, day in candidates[:MAX_NOTICES]:
+        try:
+            raw = response_text(session.get(url, timeout=(8, 20)))
+            notice = parse_notice(raw, ticker, isin, day, cutoff, stock=True)
+            if notice is not None:
+                rights["records"].append({**notice, "url": url})
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            rights["warnings"].append("VSDC stock-dividend notice withheld: " + type(exc).__name__)
+    return rights
+
+
 def load(ticker, asof, cache_dir, *, now=None, session=None):
     ticker = symbol(ticker)
     now = (now or datetime.now(TZ)).astimezone(TZ)
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v4.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v5.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():
@@ -128,6 +144,8 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
         headers = {"__VPToken": token["content"]} if token else {}
         candidates = {}
         stock_candidates = {}
+        upcoming_candidates = {}
+        listing_warnings = []
         for index in range(1, MAX_PAGES + 1):
             table = listing.select_one("table")
             if table is None:
@@ -140,20 +158,25 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                 link = cells[2].select_one("a[href]")
                 title = text(link)
                 cash, stock = cash_title(title, ticker), stock_title(title, ticker)
-                if start < day <= target and (cash or stock):
+                buckets = (
+                    (candidates, cash and start < day <= target),
+                    (stock_candidates, stock and start < day <= target),
+                    (upcoming_candidates, stock and day > target),
+                )
+                for bucket, matches in buckets:
+                    if not matches:
+                        continue
                     href = link["href"]
                     if not re.fullmatch(r"/(?:vi/)?ad1?/[1-9]\d{0,8}", href):
-                        raise ValueError("Invalid VSDC cash-dividend notice link")
+                        raise ValueError("Invalid VSDC dividend notice link")
                     url = ROOT + href
-                    for bucket, matches in ((candidates, cash), (stock_candidates, stock)):
-                        if matches:
-                            if url in bucket and bucket[url] != day:
-                                raise ValueError("Conflicting VSDC dividend record dates")
-                            bucket[url] = day
+                    if any(url in seen and seen[url] != day for seen, _ in buckets):
+                        raise ValueError("Conflicting VSDC dividend record dates")
+                    bucket[url] = day
             if not listing.select_one("#next"):
                 break
             if index == MAX_PAGES:
-                result["warnings"].append("VSDC corporate-rights page limit reached")
+                listing_warnings.append("VSDC corporate-rights page limit reached")
                 break
             fragment = response_text(session.post(
                 ROOT + "/isuisser-thq/search",
@@ -161,6 +184,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                 headers=headers, timeout=(8, 20),
             ))
             listing = BeautifulSoup(fragment, "html.parser")
+        result["warnings"].extend(listing_warnings)
         if len(candidates) > MAX_NOTICES:
             result["warnings"].append("VSDC cash-dividend notice limit reached")
         for url, day in list(candidates.items())[:MAX_NOTICES]:
@@ -174,17 +198,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
         if result["records"]:
             first_cash = min(row["record_date"] for row in result["records"])
             relevant = [(url, day) for url, day in stock_candidates.items() if day.isoformat() >= first_cash]
-            stock_rights = {"records": [], "warnings": []}
-            if len(relevant) > MAX_NOTICES:
-                stock_rights["warnings"].append("VSDC stock-dividend notice limit reached")
-            for url, day in relevant[:MAX_NOTICES]:
-                try:
-                    raw_notice = response_text(session.get(url, timeout=(8, 20)))
-                    notice = parse_notice(raw_notice, ticker, identity["isin"], day, cutoff, stock=True)
-                    if notice is not None:
-                        stock_rights["records"].append({**notice, "url": url})
-                except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-                    stock_rights["warnings"].append("VSDC stock-dividend notice withheld: " + type(exc).__name__)
+            stock_rights = _stock_notices(relevant, ticker, identity["isin"], cutoff, session)
             if stock_rights["records"] and not stock_rights["warnings"]:
                 try:
                     balance, _ = _dated_registration(page, identity, ticker, asof, session)
@@ -193,6 +207,19 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                 except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
                     stock_rights["warnings"].append("VSDC stock-dividend registration unconfirmed: " + type(exc).__name__)
             result["stock_rights"] = stock_rights
+        upcoming = _stock_notices(
+            sorted(upcoming_candidates.items(), key=lambda item: item[1]), ticker, identity["isin"], cutoff, session,
+        )
+        upcoming["warnings"].extend(listing_warnings)
+        upcoming["status"] = (
+            "partial" if upcoming["warnings"] else "available" if upcoming["records"] else "empty_sample"
+        )
+        upcoming["scope"] = (
+            "Published VSDC stock distributions with future record dates, as observed in the issuer listing. "
+            "Scheduled entitlements only. Excluded from registered shares, valuation and trailing cash yield. "
+            "An empty sample does not establish absence of future distributions."
+        )
+        result["upcoming_stock_rights"] = upcoming
         result["status"] = "partial" if result["warnings"] else "available" if result["records"] else "empty_sample"
         write_json(path, result)
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
