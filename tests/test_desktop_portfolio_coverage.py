@@ -150,15 +150,26 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
 
 def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path, monkeypatch):
     body = b"%PDF synthetic receipt"
-    doc = {**issuer_governance.DOCS["BID"], "sha256": hashlib.sha256(body).hexdigest()}
-    monkeypatch.setitem(issuer_governance.DOCS, "BID", doc)
+    annual_body = b"%PDF annual receipt"
+    annual, half = issuer_governance.DOCS["BID"]
+    annual = {**annual, "sha256": hashlib.sha256(annual_body).hexdigest()}
+    doc = {**half, "sha256": hashlib.sha256(body).hexdigest()}
+    monkeypatch.setitem(issuer_governance.DOCS, "BID", (annual, doc))
     folder = tmp_path / "issuer-governance"
     folder.mkdir()
     path = folder / (doc["sha256"] + ".pdf")
     path.write_bytes(body)
-    assert issuer_governance.load("BID", "2026-07-29", tmp_path, session=object()) is None
-    receipt = issuer_governance.load("BID", "2026-07-30", tmp_path, session=object())
+    (folder / (annual["sha256"] + ".pdf")).write_bytes(annual_body)
+    assert issuer_governance.load("BID", "2026-01-29", tmp_path, session=object()) == ([], [])
+    receipts, warnings = issuer_governance.load("BID", "2026-07-29", tmp_path, session=object())
+    assert len(receipts) == 1 and receipts[0]["period_end"] == "2025-12-31" and not warnings
+    receipts, warnings = issuer_governance.load("BID", "2026-07-30", tmp_path, session=object())
+    receipt = receipts[1]
+    assert len(receipts) == 2 and not warnings
     assert receipt["period_end"] == "2026-06-30" and receipt["reported_transactions"] == 0
+    assert issuer_governance.uncovered_periods(receipts, "2025-12-02", "2026-12-02") == [
+        {"start": "2026-07-01", "end": "2026-12-02"},
+    ]
 
     class ReplacedPdf:
         url = doc["url"]
@@ -180,8 +191,9 @@ def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path
             yield b"%PDF replaced file"
 
     path.write_bytes(b"%PDF changed cache")
-    with pytest.raises(ValueError, match="differs from the verified edition"):
-        issuer_governance.load("BID", "2026-07-30", tmp_path, session=ReplacedPdf())
+    receipts, warnings = issuer_governance.load("BID", "2026-07-30", tmp_path, session=ReplacedPdf())
+    assert len(receipts) == 1 and receipts[0]["period_end"] == "2025-12-31"
+    assert len(warnings) == 1 and "differs from the verified edition" in warnings[0]
 
 def test_bid_depreciation_requires_published_sources_and_the_matching_financial_period(tmp_path, monkeypatch):
     from desktop import depreciation_notes

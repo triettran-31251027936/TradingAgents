@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 58
+VERSION = 59
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -190,6 +190,8 @@ def _published(row, asof):
 
 def portfolio_buy_coverage(bundle):
     """Minimum observable inputs for a new allocation, checked independently of model output."""
+    from desktop.issuer_governance import period_reports, uncovered_periods
+
     day = bundle["analysis_date"]
     metrics = bundle.get("metrics", {})
     market = (
@@ -228,9 +230,10 @@ def portfolio_buy_coverage(bundle):
     ):
         missing.append("Tin doanh nghiệp: chưa xác minh được mẫu nguồn có kỳ bao phủ")
     insider = bundle.get("insider_dealings") or {}
-    issuer = insider.get("issuer_period_coverage") or {}
     observed = (insider.get("first_observed_at") or "")[:10]
     insider_start = (date.fromisoformat(day) - timedelta(days=365)).isoformat()
+    reports = period_reports(insider)
+    report_gaps = uncovered_periods(reports, insider_start, day)
     recent_announcements = sum(
         insider_start <= (row.get("source_announcement_date") or "") <= day
         for row in insider.get("records", ())
@@ -245,9 +248,10 @@ def portfolio_buy_coverage(bundle):
         and recent_announcements > 0
     ):
         missing.append("Nội bộ: chưa xác minh được mẫu thông báo gần đây trong cửa sổ 365 ngày")
-        if issuer.get("status") == "verified":
+        if reports and report_gaps:
             missing[-1] += (
-                f". Hồ sơ doanh nghiệp chỉ xác nhận từ {issuer['period_start']} đến {issuer['period_end']}"
+                ". Kỳ chưa được báo cáo quản trị xác nhận: "
+                + ", ".join(f"{gap['start']} đến {gap['end']}" for gap in report_gaps)
             )
     index = insider.get("issuer_disclosure_index") or {}
     return {
@@ -257,6 +261,7 @@ def portfolio_buy_coverage(bundle):
             "start": insider_start,
             "end": day,
             "announcements_in_sample": recent_announcements,
+            **({"issuer_report_gaps": report_gaps} if reports else {}),
             **({"issuer_index": {
                 "status": index.get("status"),
                 "publication_titles_reviewed": index.get("window_record_count"),
@@ -1200,20 +1205,17 @@ def load(
             insider_dealings["vsdc_transfers"] = transfers
             from desktop import issuer_governance
 
-            try:
-                issuer_coverage = issuer_governance.load(ticker, asof, cache_dir)
-            except (OSError, ValueError, requests.RequestException) as exc:
-                warnings.append("Issuer governance filing: " + type(exc).__name__)
-            else:
-                if issuer_coverage:
-                    insider_dealings["issuer_period_coverage"] = issuer_coverage
-                    sources.append({
-                        "name": "BIDV · Báo cáo tình hình quản trị công ty 6 tháng đầu năm 2026",
-                        "url": issuer_coverage["url"],
-                        "sha256": issuer_coverage["sha256"],
-                        "published": issuer_coverage["published"],
-                        "status": "verified",
-                    })
+            issuer_reports, report_warnings = issuer_governance.load(ticker, asof, cache_dir)
+            if issuer_reports:
+                insider_dealings["issuer_period_reports"] = issuer_reports
+                sources.extend({
+                    "name": report["title"],
+                    "url": report["url"],
+                    "sha256": report["sha256"],
+                    "published": report["published"],
+                    "status": "verified",
+                } for report in issuer_reports)
+            warnings.extend(report_warnings)
             if ticker == "BID":
                 from desktop import issuer_disclosures
 

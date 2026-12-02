@@ -3,13 +3,32 @@
 import hashlib
 import tempfile
 from contextlib import nullcontext
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import requests
 
+MAX_BYTES = 4 * 1024 * 1024
 DOCS = {
-    "BID": {
+    "BID": ({
+        "title": "BIDV · Báo cáo tình hình quản trị công ty năm 2025",
+        "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+        "published": "2026-01-30",
+        "url": (
+            "https://bidv.com.vn/wps/wcm/connect/2e20cebe-b809-44a8-a201-69b1c7936f76/"
+            "20260130+-+BID+-+CBTT+BC71+Quan+tri+cong+ty+nam+2025+theo+Thong+tu+96.pdf?MOD=AJPERES"
+        ),
+        "issuer_index": "https://bidv.com.vn/vn/quan-he-nha-dau-tu/quan-tri-doanh-nghiep/",
+        "sha256": "ecdc6de010289a0d3e5850aff8c5fcd18c78cb17454e9555fd3aba6a228bce73",
+        "max_bytes": 12 * 1024 * 1024,
+        "pdf_page": 17,
+        "printed_page": 15,
+        "section": "VIII.2",
+        "reported_transactions": 0,
+        "scope": "BIDV reports no transactions in BID shares by insiders and related persons within the stated period.",
+    }, {
+        "title": "BIDV · Báo cáo tình hình quản trị công ty 6 tháng đầu năm 2026",
         "period_start": "2026-01-01",
         "period_end": "2026-06-30",
         "published": "2026-07-30",
@@ -24,18 +43,50 @@ DOCS = {
         "section": "VIII.2",
         "reported_transactions": 0,
         "scope": "BIDV reports no transactions in BID shares by insiders and related persons within the stated period.",
-    },
+    }),
 }
-MAX_BYTES = 4 * 1024 * 1024
 
 
 def load(ticker, asof, cache_dir, *, session=None):
-    doc = DOCS.get(ticker)
-    cutoff = date.fromisoformat(asof)
-    if not doc or date.fromisoformat(doc["published"]) > cutoff:
-        return None
-    verified_document(doc, cache_dir, session=session)
-    return {**doc, "status": "verified"}
+    start = (date.fromisoformat(asof) - timedelta(days=365)).isoformat()
+    records, warnings = [], []
+    for doc in DOCS.get(ticker, ()):
+        if doc["published"] > asof or doc["period_end"] < start:
+            continue
+        try:
+            verified_document(doc, cache_dir, session=session, max_bytes=doc.get("max_bytes", MAX_BYTES))
+        except (OSError, ValueError, requests.RequestException) as exc:
+            warnings.append(f"{doc['title']}: {exc if isinstance(exc, ValueError) else type(exc).__name__}")
+        else:
+            records.append({key: value for key, value in doc.items() if key != "max_bytes"} | {"status": "verified"})
+    return records, warnings
+
+
+def period_reports(insider):
+    reports = insider.get("issuer_period_reports")
+    if reports is None:
+        # Saved evidence prior to v59 carried one verified filing.
+        old = insider.get("issuer_period_coverage")
+        reports = [old] if old else []
+    return [row for row in reports if row.get("status") == "verified"]
+
+
+def uncovered_periods(reports, start, end):
+    remaining = date.fromisoformat(start)
+    cutoff = date.fromisoformat(end)
+    one_day = timedelta(days=1)
+    gaps = []
+    for row in sorted(reports, key=lambda item: item["period_start"]):
+        first = date.fromisoformat(row["period_start"])
+        last = min(date.fromisoformat(row["period_end"]), cutoff)
+        if last < remaining or first > cutoff:
+            continue
+        if first > remaining:
+            gaps.append({"start": remaining.isoformat(), "end": (first - one_day).isoformat()})
+        remaining = last + one_day
+    if remaining <= cutoff:
+        gaps.append({"start": remaining.isoformat(), "end": end})
+    return gaps
 
 
 def verified_document(doc, cache_dir, *, session=None, max_bytes=MAX_BYTES):

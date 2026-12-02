@@ -415,12 +415,13 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             for warning in market_news.get("warnings", []):
                 text += "- " + cell(warning) + "\n"
         if insider:
+            from desktop.issuer_governance import period_reports
+
             text += "\n### Giao dịch cổ đông và người nội bộ — toàn bộ dòng nguồn đã lưu\n\n"
             text += "Nguồn tổng hợp CafeF, chưa đối chiếu từng công bố với sở giao dịch. Đăng ký không phải kết quả; ESOP không phải mua khớp lệnh. Ngày công bố ban đầu không chứng minh ngày thị trường biết kết quả. Không có giá thực hiện.\n\n"
             rows = insider.get("records", [])
             text += f"Trạng thái: {cell(insider.get('status'))}. Số dòng lưu: {len(rows)}.\n\n"
-            issuer = insider.get("issuer_period_coverage") or {}
-            if issuer.get("status") == "verified":
+            for issuer in period_reports(insider):
                 text += (
                     f"Báo cáo doanh nghiệp ghi nhận {issuer['reported_transactions']} giao dịch cổ phiếu "
                     f"của người nội bộ và người liên quan từ {cell(issuer['period_start'])} đến "
