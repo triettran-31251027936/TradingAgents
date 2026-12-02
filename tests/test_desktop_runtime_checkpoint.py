@@ -269,7 +269,7 @@ def test_cache_checkpoint_write_failure_never_falls_through_to_paid_call(tmp_pat
 
 
 def test_news_tool_evidence_survives_resume_and_omits_tool_text(tmp_path):
-    from langchain_core.messages import SystemMessage, ToolMessage
+    from langchain_core.messages import ToolMessage
     from desktop.prediction_markets import SEARCH
 
     cfg = config(tmp_path)
@@ -294,9 +294,9 @@ def test_news_tool_evidence_survives_resume_and_omits_tool_text(tmp_path):
                             "markets": [{}], "replayed": True}),
     )
     model = SimpleNamespace(invoke=lambda *args, **kwargs: AIMessage(content="test"))
-    context = SystemMessage(content="exact-snapshot")
-    runtime.invoke("News Analyst", {"provider": "codex_cli"}, model, [context, news, prediction], {})
-    runtime.invoke("News Analyst", {"provider": "codex_cli"}, model, [context, news], {})
+    for tools in ([news, prediction], [news]):
+        prompt = runtime.prompt(tools, "News Analyst")
+        runtime.invoke("News Analyst", {"provider": "codex_cli"}, model, prompt, {})
 
     restored = Runtime(cfg, quant=quant)
     checkpoint = restored.bind_checkpoint("news", TokenUsage(), resuming=True)

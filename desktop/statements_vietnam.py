@@ -7,9 +7,65 @@ from datetime import date
 from tradingagents.dataflows.errors import NoMarketDataError
 
 
-def read(bundle, kind, freq="quarterly", cutoff=None):
+def _published_rows(book, freq, cutoff):
     from desktop.vietnam import _published
 
+    period = "years" if freq == "annual" else "quarters"
+    return sorted(
+        (row for row in book.get(period, ()) if _published(row, cutoff)),
+        key=lambda row: (
+            int(row["yearReport"]),
+            int(row.get("lengthReport", 5)),
+            str(row["publicDate"]),
+        ),
+    )
+
+
+def latest(bundle):
+    """All numeric fields for each most recent published quarter and year."""
+    from desktop.financial_metrics import number, period
+
+    result = {
+        "scope": "Latest published period for each frequency and statement. Raw VND except "
+                 "per-share/ratio/share-count fields. Rows for the same period can be revisions. "
+                 "Cash flow as reported; identify cumulative vs discrete before summing. "
+                 "Use the statement tools for the full retained history.",
+        "source": "Vietcap published financial statements",
+        "statements": {},
+    }
+    for kind in ("income", "balance", "cash"):
+        book = bundle.get("statements", {}).get(kind, {})
+        labels = book.get("fields", {})
+        statement = {}
+        included = set()
+        for freq in ("quarterly", "annual"):
+            rows = _published_rows(book, freq, bundle["analysis_date"])
+            records = []
+            last_period = period(rows[-1]) if rows else None
+            for row in rows:
+                if period(row) != last_period:
+                    continue
+                values = {
+                    key: value
+                    for key in labels
+                    if (value := number(row.get(key))) is not None
+                }
+                if values:
+                    included.update(values)
+                    year, quarter = period(row)
+                    suffix = f"Q{quarter}" if freq == "quarterly" else "FY"
+                    records.append({
+                        "period": f"{year}-{suffix}",
+                        "published": str(row["publicDate"])[:10],
+                        "values": values,
+                    })
+            statement[freq] = {"status": "available" if records else "unavailable", "records": records}
+        statement["field_labels"] = {key: title for key, title in labels.items() if key in included}
+        result["statements"][kind] = statement
+    return result
+
+
+def read(bundle, kind, freq="quarterly", cutoff=None):
     if not isinstance(freq, str) or freq.strip().lower() not in ("annual", "quarterly"):
         raise ValueError("Financial statement frequency must be annual or quarterly")
     freq = freq.strip().lower()
@@ -18,15 +74,7 @@ def read(bundle, kind, freq="quarterly", cutoff=None):
     if cutoff > bundle["analysis_date"]:
         raise ValueError("Requested statement date is after the analysis snapshot")
     book = bundle["statements"][kind]
-    period = "years" if freq == "annual" else "quarters"
-    rows = sorted(
-        (row for row in book[period] if _published(row, cutoff)),
-        key=lambda row: (
-            int(row["yearReport"]),
-            int(row.get("lengthReport", 5)),
-            str(row["publicDate"]),
-        ),
-    )
+    rows = _published_rows(book, freq, cutoff)
     fields = [
         (key, title)
         for key, title in book["fields"].items()

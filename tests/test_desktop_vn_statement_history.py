@@ -84,3 +84,21 @@ def test_repeated_period_records_are_preserved_and_disclosed(bundle):
     text = statements.read(bundle, "income")
     assert len(records(text)) == 14
     assert "do not sum duplicate periods" in text
+
+
+def test_preloaded_statements_keep_all_labelled_values_and_revisions(bundle):
+    cash = bundle["statements"]["cash"]
+    q4 = cash["quarters"][-1]
+    cash["quarters"].append({**q4, "profit": 100, "publicDate": "2026-10-01"})
+    cash["quarters"].append({**q4, "profit": 200, "publicDate": "2026-12-01"})
+    result = statements.latest(bundle)["statements"]
+    for kind in ("income", "balance", "cash"):
+        data = result[kind]
+        assert data["quarterly"]["status"] == data["annual"]["status"] == "available"
+        assert len(data["quarterly"]["records"]) == 2 and len(data["annual"]["records"]) == 1
+        assert data["quarterly"]["records"][-1] == {
+            "period": "2025-Q4",
+            "published": "2026-10-01",
+            "values": {"profit": 100, "zero": 0},
+        }
+        assert "missing" not in data["field_labels"]

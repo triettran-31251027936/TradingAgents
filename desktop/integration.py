@@ -476,9 +476,25 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     + (" [trích đoạn đã cắt]" if row["excerpt_truncated"] else " [trích đoạn nguồn]")
                     + "\n"
                 )
-        text += "\n### Quantitative context handoffs\n\n"
+        text += "\n### Dữ liệu đã chuyển vào model\n\n"
+        section_labels = {
+            "market_snapshot": "nến OHLCV và chỉ báo",
+            "latest_financial_statements": "ba báo cáo tài chính theo kỳ",
+            "insider_dealings": "công bố giao dịch nội bộ",
+            "domestic_social": "mẫu thảo luận cộng đồng",
+            "company_news": "tin doanh nghiệp",
+            "domestic_macro": "dữ liệu vĩ mô",
+            "market_news": "tin thị trường",
+        }
         for role, receipt in result.get("handoffs", {}).items():
-            text += f"- {role}: {receipt['metric_count']} metrics supplied, {receipt['available_metrics']} available; snapshot {receipt['snapshot_fingerprint']}. Input verified, not a guarantee of correct interpretation.\n"
+            text += (
+                f"- {role} · nhận {receipt['metric_count']} chỉ tiêu, "
+                f"{receipt['available_metrics']} có giá trị · snapshot {receipt['snapshot_fingerprint']}."
+            )
+            sections = receipt.get("evidence_section_sha256", {})
+            if sections:
+                text += " Nhóm dữ liệu đã đối chiếu gồm " + ", ".join(section_labels.get(key, key) for key in sections) + "."
+            text += "\n"
         for source in q["sources"]:
             if source.get("retrieved_at"):
                 timing = "retrieved " + str(source["retrieved_at"])

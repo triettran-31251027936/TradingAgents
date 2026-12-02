@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 56
+VERSION = 57
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1506,8 +1506,9 @@ def capsule(bundle, *, compact=False):
         ]
         if k in bundle
     }
-    if "company_news" in bundle:
-        decoded["company_news"] = bundle["company_news"]
+    for section in ("company_news", "market_snapshot", "latest_financial_statements"):
+        if section in bundle:
+            decoded[section] = bundle[section]
     if bundle.get("cash_dividends"):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):

@@ -86,7 +86,10 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
             for kind in ("income", "balance", "cash")
         },
         "news_coverage": {"status": "unavailable", "start_date": "2026-11-24", "end_date": day},
-        "insider_dealings": {"status": "available", "asof": day, "first_observed_at": "2026-12-02"},
+        "insider_dealings": {
+            "status": "available", "asof": day, "first_observed_at": "2026-12-02",
+            "source_page": "https://example.test/insider",
+        },
     }
     decision = ExecutablePortfolioDecision.model_validate(
         {
@@ -103,16 +106,7 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
         }
     )
     runtime = Runtime({"data_cache_dir": str(tmp_path)}, quant=evidence)
-    messages = [
-        HumanMessage(
-            content=json.dumps(
-                {
-                    "metrics": evidence["metrics"],
-                    "fingerprint": evidence["fingerprint"],
-                }
-            )
-        )
-    ]
+    messages = runtime.prompt([HumanMessage(content="Synthetic portfolio input")], "Portfolio Manager")
     effective = runtime._capture("Portfolio Manager", decision, value=messages)
     assert effective.rating == "Hold"
     assert effective.execution.model_dump()["action"] == "Hold"
@@ -142,11 +136,15 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
         source_url="https://example.test/",
         retrieved_count=1,
         source_total=1,
-        records=[{"source_announcement_date": "2024-01-10"}],
+        records=[{
+            "source_announcement_date": "2024-01-10",
+            "stage": "undated_result", "actor_scope": "other_or_unknown",
+        }],
     )
     assert not vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
     evidence["insider_dealings"]["records"][0]["source_announcement_date"] = "2026-11-30"
     assert vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
+    messages = runtime.prompt([HumanMessage(content="Synthetic portfolio input")], "Portfolio Manager")
     assert runtime._capture("Portfolio Manager", decision, value=messages).execution.action == "Buy"
 
 

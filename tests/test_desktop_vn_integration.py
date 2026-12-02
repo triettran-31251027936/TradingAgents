@@ -719,3 +719,49 @@ def test_market_tool_receipt_only_captures_exact_canonical_data(tmp_path):
     assert receipt["snapshot_fingerprint"] == q["fingerprint"]
     assert receipt["latest_ohlcv"]["close"] == q["prices"][0]["close"]
     assert receipt["recent_close_count"] == 1
+
+
+def test_market_input_has_dated_ohlcv_before_the_first_model_call(tmp_path):
+    q = bundle()
+    q["analysis_date"] = "2026-10-30"
+    q["prices"] = bars()
+    runtime = Runtime({"data_cache_dir": str(tmp_path)}, quant=q)
+    prompt = runtime.prompt([], "Market Analyst")
+    snapshot, _ = json.JSONDecoder().raw_decode("{" + prompt[0].content.split("\n{", 1)[1])
+    market = snapshot["market_snapshot"]
+    assert market["latest_ohlcv"] == q["prices"][-1]
+    assert market["recent_ohlcv"] == q["prices"]
+    assert "close_50_sma" in market["technical_indicators"]
+    runtime._capture("Market Analyst", AIMessage(content="checked"), value=prompt)
+    assert runtime.handoffs["Market Analyst"]["evidence_section_sha256"]["market_snapshot"] == vietnam.digest(market)
+
+
+@pytest.mark.parametrize("alter", ["number", "statement", "fingerprint_only"])
+def test_preflight_rejects_altered_or_omitted_inputs_before_model_or_budget(tmp_path, alter):
+    from langchain_core.messages import SystemMessage
+
+    q = bundle()
+    q["statements"] = {
+        "income": {
+            "fields": {"net": "Net income"},
+            "quarters": [{"yearReport": 2026, "lengthReport": 2, "publicDate": "2026-08-01", "net": 827392}],
+            "years": [],
+        }
+    }
+    runtime = Runtime({"data_cache_dir": str(tmp_path)}, quant=q, preflight=True)
+    valid, = runtime.prompt([], "Fundamentals Analyst")
+    if alter == "number":
+        wrong = valid.content.replace("827392.0", "827393.0")
+    elif alter == "statement":
+        wrong = valid.content.replace('"latest_financial_statements"', '"latest_financial_summary"', 1)
+    else:
+        wrong = q["fingerprint"] + " " + " ".join(q["metrics"])
+    assert wrong != valid.content
+
+    class NoBackend:
+        def invoke(self, *args, **kwargs):
+            pytest.fail("Attempted a model call with altered evidence")
+
+    with pytest.raises(ValueError, match="handoff"):
+        runtime.invoke("Fundamentals Analyst", {}, NoBackend(), [SystemMessage(content=wrong)], {})
+    assert not runtime.stats and not runtime.handoffs

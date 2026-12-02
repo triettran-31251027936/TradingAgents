@@ -256,6 +256,47 @@ def test_real_grid_does_not_skip_a_cell_whose_evidence_export_failed(
     assert not list((tmp_path / "cache/desktop-checkpoints").glob("*.json"))
 
 
+def paper_evidence(today):
+    """Valid decoded snapshot for checking publication and recovery only."""
+    statement = {
+        "fields": {"amount": "Synthetic report line"},
+        "quarters": [{"yearReport": 2025, "lengthReport": 4, "publicDate": today, "amount": 1}],
+        "years": [],
+    }
+    metrics = {
+        key: {
+            "value": 1000 if key == "close" else 1,
+            "unit": "synthetic", "asof": today, "formula": "synthetic", "source": "isolated fixture",
+        }
+        for key in ("close", "adv20", "rsi", "macd", "volatility20_annual", "historical_var95_1d")
+    }
+    return {
+        "ticker": "VHM.VN",
+        "analysis_date": today,
+        "exchange": "HOSE",
+        "company_name": "Synthetic VHM fixture",
+        "fingerprint": "synthetic-not-market-data",
+        "prices": [{"date": today, "open": 1000, "high": 1000, "low": 1000, "close": 1000, "volume": 100000}],
+        "metrics": metrics,
+        "statements": dict.fromkeys(("income", "balance", "cash"), statement),
+        "news_coverage": {
+            "status": "empty_sample", "start_date": today, "end_date": today,
+            "pages_received": 1, "provider_last_page_reached": True,
+        },
+        "insider_dealings": {
+            "status": "available", "ticker": "VHM.VN", "asof": today,
+            "first_observed_at": today + "T17:00:00+07:00",
+            "source_url": "https://example.test/insider", "source_page": "https://example.test/insider",
+            "retrieved_count": 1, "source_total": 1,
+            "records": [{"source_announcement_date": today, "stage": "undated_result", "actor_scope": "other_or_unknown"}],
+        },
+        "missing": [],
+        "warnings": [],
+        "basis": [],
+        "sources": [],
+    }
+
+
 def test_paper_export_failure_resumes_same_graph_without_duplicate_proposal(tmp_path, monkeypatch):
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -289,27 +330,7 @@ def test_paper_export_failure_resumes_same_graph_without_duplicate_proposal(tmp_
         desktop_vietnam={"enabled": False},
     )
     store = PracticeStore(cfg["data_cache_dir"])
-    quant = {
-        "ticker": "VHM.VN",
-        "analysis_date": today,
-        "exchange": "HOSE",
-        "fingerprint": "synthetic-not-market-data",
-        "prices": [{"date": today, "close": 1000}],
-        "metrics": {
-            key: {
-                "value": 1,
-                "unit": "synthetic",
-                "asof": today,
-                "formula": "synthetic",
-                "source": "isolated fixture",
-            }
-            for key in ("close", "adv20", "volatility20_annual", "historical_var95_1d")
-        },
-        "missing": [],
-        "warnings": [],
-        "basis": [],
-        "sources": [],
-    }
+    quant = paper_evidence(today)
     original_prepare = integration.prepare
 
     def prepare(graph, *args, **kwargs):
@@ -424,28 +445,7 @@ def test_committed_publication_recovers_before_constructing_any_new_models(
         desktop_budget={"enabled": True, "deepseek_max_requests": 1},
         desktop_vietnam={"enabled": True, "paper_enabled": True},
     )
-    quant = {
-        "ticker": "VHM.VN",
-        "analysis_date": today,
-        "exchange": "HOSE",
-        "company_name": "Synthetic VHM fixture",
-        "fingerprint": "synthetic-not-market-data",
-        "prices": [{"date": today, "close": 1000}],
-        "metrics": {
-            key: {
-                "value": 1,
-                "unit": "synthetic",
-                "asof": today,
-                "formula": "synthetic",
-                "source": "fixture",
-            }
-            for key in ("close", "adv20", "volatility20_annual", "historical_var95_1d")
-        },
-        "missing": [],
-        "warnings": [],
-        "basis": [],
-        "sources": [],
-    }
+    quant = paper_evidence(today)
     monkeypatch.setattr(vietnam, "load", lambda *a, **kw: copy.deepcopy(quant))
     monkeypatch.setattr(trading_graph, "TradingAgentsGraph", Graph)
     monkeypatch.setattr(bridge, "emit", lambda *a: None)
