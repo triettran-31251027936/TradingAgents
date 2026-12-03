@@ -36,8 +36,10 @@ def text(node):
 def read_source(session, url, name="Petrolimex issuer news"):
     with session.get(url, timeout=(5, 10), allow_redirects=False, stream=True) as response:
         response.raise_for_status()
-        if response.status_code != 200 or response.url != url:
-            raise ValueError("Unexpected Petrolimex response")
+        if response.status_code != 200:
+            raise requests.HTTPError(f"Unexpected HTTP status {response.status_code}", response=response)
+        if response.url != url:
+            raise ValueError("Unexpected source URL")
         body = bytearray()
         for chunk in response.iter_content(32768):
             body.extend(chunk)
@@ -261,13 +263,9 @@ def collect(session, start, cutoff, limit):
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             warnings.append("Petrolimex article: " + reason)
     records.sort(key=lambda row: row["published"], reverse=True)
-    try:
-        retail_source = collect_retail(session, records, cutoff)
-        if retail_source:
-            sources.append(retail_source)
-    except (requests.RequestException, ValueError) as exc:
-        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
-        table_warnings.append("Bảng giá bán lẻ Petrolimex: " + reason)
+    price_sources, price_warnings = collect_price_sources(session, records, cutoff)
+    sources.extend(price_sources)
+    table_warnings.extend(price_warnings)
     return records, {
         "label": "Petrolimex",
         "pages_received": pages_received,
@@ -279,20 +277,40 @@ def collect(session, start, cutoff, limit):
     }
 
 
-def collect_retail(session, records, cutoff):
-    from desktop import petrolimex_retail
+def collect_price_sources(session, records, cutoff):
+    from desktop import fuel_regulation, petrolimex_retail
 
+    sources, warnings = [], []
     for article in records:
-        effective = petrolimex_retail.effective_at(article)
-        if effective is None or effective > cutoff:
+        try:
+            effective = petrolimex_retail.effective_at(article)
+        except ValueError as exc:
+            warnings.append(str(exc))
             continue
+        if effective is not None and effective <= cutoff:
+            break
+    else:
+        return sources, warnings
+    try:
         table, receipt = petrolimex_retail.load(
             article, effective, cutoff,
             lambda url: read_source(session, url, petrolimex_retail.SOURCE_NAME),
         )
         petrolimex_retail.add_to_notice(article, table)
-        return receipt
-    return None
+        sources.append(receipt)
+    except (requests.RequestException, ValueError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        warnings.append("Bảng giá bán lẻ Petrolimex: " + reason)
+    try:
+        receipts, issues = fuel_regulation.add_to_notice(
+            article, effective, cutoff, lambda url: read_source(session, url, fuel_regulation.SOURCE_NAME),
+        )
+        sources.extend(receipts)
+        warnings.extend(issues)
+    except (requests.RequestException, ValueError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        warnings.append("Mức Quỹ Bình ổn: " + reason)
+    return sources, warnings
 
 
 def combine(aggregated, coverage, disclosed, receipt):

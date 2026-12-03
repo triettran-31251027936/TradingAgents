@@ -17,6 +17,12 @@ PRICE_COLUMNS = {
 }
 
 
+RATE_COLUMNS = {
+    "product": "Mặt hàng", "unit": "Đơn vị", "levy_previous": "Trích cũ",
+    "levy_new": "Trích mới", "disbursement_previous": "Chi cũ", "disbursement_new": "Chi mới",
+}
+
+
 # Transcribed from each publisher image. Its SHA-256 pins the verified edition.
 EDITIONS = {
     PRICE_ARTICLE: (
@@ -50,10 +56,7 @@ EDITIONS = {
             "reference": "10094/BCT-TTTN",
             "reference_url": "https://moit.gov.vn/van-ban-phap-luat/thong-bao-dieu-hanh-gia-xang-dau-ngay-26-11-2026.html",
             "title": "Mức trích và chi Quỹ Bình ổn theo đơn vị",
-            "columns": {
-                "product": "Mặt hàng", "unit": "Đơn vị", "levy_previous": "Trích cũ",
-                "levy_new": "Trích mới", "disbursement_previous": "Chi cũ", "disbursement_new": "Chi mới",
-            },
+            "columns": RATE_COLUMNS,
             "rows": (
                 ("Xăng E5 và E10", "VND/lít", 200, 1400, 0, 0),
                 ("Điêzen 0,05 S-II", "VND/lít", 0, 500, 0, 0),
@@ -129,7 +132,9 @@ def report_tables(article):
     """Render verified tables with original units and clickable source images."""
     blocks = []
     for table in article.get("operating_facts", {}).values():
-        if table.get("status") not in ("verified_source_image", "published_retail_feed"):
+        if table.get("status") not in (
+            "verified_source_image", "published_retail_feed", "official_regulatory_release",
+        ):
             continue
         heading = "#### " + table["title"]
         date_info = (
@@ -143,6 +148,10 @@ def report_tables(article):
             refs += f" · [{label}]({reference})"
         if corroboration := table.get("retail_corroboration"):
             refs += f" · [Đối chiếu bảng bán lẻ]({corroboration['source']})"
+        if regulator := table.get("regulator_corroboration"):
+            refs += f" · [Đối chiếu Bộ Công Thương]({regulator['source']})"
+            if prior := regulator.get("reference_url"):
+                refs += f" · [Công bố kỳ trước]({prior})"
         columns = table["columns"]
         rows = ["| " + " | ".join(columns.values()) + " |", "|" + "---|" * len(columns)]
         for row in table["rows"]:
