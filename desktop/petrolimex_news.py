@@ -160,7 +160,7 @@ def article(page, candidate, channel, cutoff, receipt):
     ):
         raise ValueError("Petrolimex article identity differs from listing")
     stamp = re.fullmatch(
-        r"(\d{1,2}):(\d{2}) (SA|CH) @ [^-]+ - (\d{2}) tháng (\d{2}), (\d{4})",
+        r"(\d{1,2}):(\d{2}) (SA|CH) @ [^-]+ - (\d{1,2}) tháng (\d{1,2}), (\d{4})",
         text(header.select_one(".f-date")),
     )
     if not stamp or not 1 <= int(stamp[1]) <= 12:
@@ -202,11 +202,43 @@ def article(page, candidate, channel, cutoff, receipt):
     return row
 
 
+def inspect_article(session, candidate, channel, cutoff):
+    from desktop import petrolimex_tables, petrolimex_volume
+
+    page, receipt = read(session, candidate[1])
+    sources = [receipt]
+    record = article(page, candidate, channel, cutoff, receipt)
+    images = record.get("table_images", ()) if record else ()
+    if not images:
+        return record, sources, []
+    facts, verified_sources, issues = petrolimex_tables.enrich(
+        record, lambda url: read_source(session, url, "Petrolimex verified table image"),
+    )
+    sources.extend(verified_sources)
+    if petrolimex_volume.KEY not in facts and len(images) == 1 and petrolimex_volume.HEADING.fullmatch(record["headline"]):
+        try:
+            raw, attachment = read_source(session, images[0], "Petrolimex OCR source image")
+            facts[petrolimex_volume.KEY] = petrolimex_volume.observe(raw, record, images[0], attachment)
+            sources.append(attachment)
+            issues = [warning for warning in issues if warning != "Petrolimex: có ảnh bảng chưa được đối chiếu số liệu"]
+        except (requests.RequestException, ValueError) as exc:
+            reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            issues.append("Bảng nhập–xuất Petrolimex: " + reason)
+    record["table_coverage"] = {
+        "images_linked": len(images),
+        "tables_verified": len(facts),
+        "warnings": issues,
+    }
+    if facts:
+        record.setdefault("operating_facts", {}).update(facts)
+    return record, sources, issues
+
+
 def collect(session, start, cutoff, limit):
-    from desktop.petrolimex_tables import enrich
+    from desktop.petrolimex_volume import HEADING
 
     end = cutoff.date().isoformat()
-    candidates = {}
+    candidates, volume_candidates = {}, {}
     sources, warnings, table_warnings = [], [], []
     pages_received = raw_rows = 0
     for channel in CHANNELS:
@@ -226,7 +258,10 @@ def collect(session, start, cutoff, limit):
                 for row in rows:
                     if start <= row[0] <= end:
                         candidates[row[1]] = (row, channel)
-                if oldest < start or not page.select_one(".pagination a[href]"):
+                    if channel == "minh-bach-xang-dau" and row[0] <= end and HEADING.fullmatch(row[2]):
+                        volume_candidates[row[1]] = row
+                needs_periodic = channel == "minh-bach-xang-dau" and not volume_candidates
+                if (oldest < start and not needs_periodic) or not page.select_one(".pagination a[href]"):
                     break
             else:
                 warnings.append(channel + ": pagination cap reached")
@@ -241,27 +276,28 @@ def collect(session, start, cutoff, limit):
     records = []
     for candidate, channel in selected[:cap]:
         try:
-            page, receipt = read(session, candidate[1])
-            sources.append(receipt)
-            record = article(page, candidate, channel, cutoff, receipt)
+            record, receipts, issues = inspect_article(session, candidate, channel, cutoff)
+            sources.extend(receipts)
+            table_warnings.extend(issues)
             if record:
-                if record.get("table_images"):
-                    facts, verified_sources, issues = enrich(
-                        record, lambda url: read_source(session, url, "Petrolimex verified table image"),
-                    )
-                    record["table_coverage"] = {
-                        "images_linked": len(record["table_images"]),
-                        "tables_verified": len(facts),
-                        "warnings": issues,
-                    }
-                    if facts:
-                        record.setdefault("operating_facts", {}).update(facts)
-                    sources.extend(verified_sources)
-                    table_warnings.extend(issues)
                 records.append(record)
         except (requests.RequestException, ValueError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             warnings.append("Petrolimex article: " + reason)
+
+    periodic = None
+    for candidate in sorted(volume_candidates.values(), key=lambda row: row[0], reverse=True):
+        if any(row["url"] == candidate[1] for row in records):
+            break
+        try:
+            periodic, receipts, issues = inspect_article(session, candidate, "minh-bach-xang-dau", cutoff)
+            sources.extend(receipts)
+            table_warnings.extend(issues)
+            if periodic:
+                break
+        except (requests.RequestException, ValueError) as exc:
+            reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            table_warnings.append("Báo cáo nhập–xuất định kỳ: " + reason)
     records.sort(key=lambda row: row["published"], reverse=True)
     price_sources, price_warnings = collect_price_sources(session, records, cutoff)
     sources.extend(price_sources)
@@ -274,6 +310,7 @@ def collect(session, start, cutoff, limit):
         "sources": sources,
         "warnings": warnings,
         "table_warnings": table_warnings,
+        **({"latest_periodic_volume": periodic} if periodic else {}),
     }
 
 

@@ -133,7 +133,7 @@ def report_tables(article):
     blocks = []
     for table in article.get("operating_facts", {}).values():
         if table.get("status") not in (
-            "verified_source_image", "published_retail_feed", "official_regulatory_release",
+            "verified_source_image", "published_retail_feed", "official_regulatory_release", "validated_table_ocr",
         ):
             continue
         heading = "#### " + table["title"]
@@ -153,6 +153,12 @@ def report_tables(article):
             if prior := regulator.get("reference_url"):
                 refs += f" · [Công bố kỳ trước]({prior})"
         columns = table["columns"]
+        deltas = [
+            f"{r['product']} {r['receipt_components_difference']:+d} {r['unit']}"
+            for r in table["rows"] if r.get("receipt_components_difference")
+        ]
+        if deltas:
+            date_info += " Chênh giữa tổng nhập và hai cột thành phần theo số công bố: " + ", ".join(deltas) + "."
         rows = ["| " + " | ".join(columns.values()) + " |", "|" + "---|" * len(columns)]
         for row in table["rows"]:
             cells = []
