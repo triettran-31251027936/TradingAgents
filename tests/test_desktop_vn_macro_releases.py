@@ -218,7 +218,7 @@ def test_iip_fetches_monthly_national_and_sector_rates_and_updates_the_tool():
         "series": {"vn_iip": level},
         "official_releases": {"metrics": result},
     }
-    macro_vietnam.apply_iip_releases(bundle, bundle["official_releases"])
+    macro_vietnam.apply_observed_monthly_releases(bundle, bundle["official_releases"])
     assert bundle["series"]["vn_iip"] == level
     assert bundle["series"]["vn_iip_yoy"]["latest"]["value"] == 15
     assert bundle["series"]["vn_iip_yoy"]["latest"]["source_content_sha256"] == record["content_sha256"]
@@ -232,4 +232,58 @@ def test_iip_does_not_label_text_about_the_wrong_month_or_prior_year_average():
         "trong tháng ước tăng 2,3%", "tháng Sáu ước tăng 2,3%",
     )
     row, = m.normalize([wrong], "iip", day, when)
-    assert m.facts(row, "iip") == {}
+    facts = m.facts(row, "iip")
+    assert "vn_release_iip_mom" not in facts and "vn_release_iip_yoy" not in facts
+    assert facts["vn_release_iip_manufacturing_yoy"]["asof"] == "2026-10"
+    assert facts["vn_release_iip_manufacturing_yoy"]["value"] == pytest.approx(0.157)
+
+
+def test_november_implicit_iip_month_and_explicit_sectors_after_regional_footnote():
+    day = "2026-12-03"
+    now = datetime.fromisoformat(day + "T10:00:00+07:00")
+    article = iip_post()
+    article.update(date_gmt="2026-12-03T02:00:56", modified_gmt="2026-12-03T02:00:56")
+    article["title"]["rendered"] = "Chỉ số sản xuất công nghiệp tháng Mười Một năm 2026"
+    article["content"]["rendered"] = (
+        "Sản xuất công nghiệp tháng Mười Một tiếp tục duy trì tăng trưởng tích cực. "
+        "Chỉ số sản xuất công nghiệp (IIP) ước tăng 3,6% so với tháng trước[1] "
+        "và tăng 18,6% so với cùng kỳ năm trước [1] Trong khu vực khác tăng 20,0%; "
+        "Quảng Ngãi giảm 1,3%; Trong tháng Mười Một, chỉ số sản xuất công nghiệp ngành "
+        "chế biến, chế tạo tăng 19,3% so với cùng kỳ năm trước;ngành sản xuất và phân phối điện "
+        "tăng 19,8%; ngành cung cấp nước, hoạt động quản lý và xử lý rác thải, nước thải tăng 8,6%; "
+        "ngành khai khoáng tăng 8,2%."
+    )
+    record, = m.normalize([article], "iip", day, now)
+    facts = m.facts(record, "iip")
+    assert {k: v["value"] for k, v in facts.items()} == pytest.approx({
+        "vn_release_iip_mom": 0.036, "vn_release_iip_yoy": 0.186,
+        "vn_release_iip_manufacturing_yoy": 0.193, "vn_release_iip_power_yoy": 0.198,
+        "vn_release_iip_water_yoy": 0.086, "vn_release_iip_mining_yoy": 0.082,
+    })
+    assert {fact["asof"] for fact in facts.values()} == {"2026-11"}
+    assert not m.normalize([article], "iip", day, now.replace(hour=8))
+
+
+def test_published_cpi_and_iip_comparisons_advance_without_updating_levels():
+    from desktop import macro_vietnam
+
+    levels = {
+        "vn_cpi": {"latest": {"period": "2026-10", "period_end": "2026-10-31", "value": 108.88}},
+        "vn_iip": {"latest": {"period": "2026-09", "period_end": "2026-09-30", "value": 219.29}},
+    }
+    bundle = {"asof": "2026-12-03", "series": dict(levels)}
+    rates = {"cpi_mom": -0.0141, "cpi_yoy": 0.0314, "iip_mom": 0.036, "iip_yoy": 0.186}
+    facts = {
+        "vn_release_" + alias: {
+            "value": value, "status": "available", "unit": "fraction", "asof": "2026-11",
+            "source": "https://www.nso.gov.vn/test", "published": "2026-12-03",
+            "source_content_sha256": "source-hash",
+        }
+        for alias, value in rates.items()
+    }
+    macro_vietnam.apply_observed_monthly_releases(bundle, {"metrics": facts})
+    assert all(bundle["series"][name] == level for name, level in levels.items())
+    for alias, value in rates.items():
+        row = bundle["series"]["vn_" + alias]["latest"]
+        assert row["period"] == "2026-11" and row["value"] == pytest.approx(value * 100)
+        assert row["source_content_sha256"] == "source-hash"

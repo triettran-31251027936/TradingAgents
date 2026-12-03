@@ -515,10 +515,10 @@ def test_workbook_updates_keep_cpi_base_and_preliminary_labor(monkeypatch, tmp_p
         "source_content_sha256": "test",
     }
     release = {"metrics": {"vn_release_cpi_yoy": fact}}
-    m.apply_cpi_yoy_release(result, release)
+    m.apply_observed_monthly_releases(result, release)
     assert m.metrics(result)["vn_cpi_yoy"]["value"] is None
     fact["asof"] = "2026-10"
-    m.apply_cpi_yoy_release(result, release)
+    m.apply_observed_monthly_releases(result, release)
     assert m.metrics(result)["vn_cpi_yoy"]["value"] == pytest.approx(0.0509)
     assert m.metrics(result)["vn_cpi_yoy"]["source"] == fact["source"]
     assert m.metrics(result)["vn_cpi_yoy"]["published"] == fact["published"]

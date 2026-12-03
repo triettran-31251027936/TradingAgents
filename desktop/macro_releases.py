@@ -169,14 +169,16 @@ def facts(record, kind):
         if period >= published.strftime("%Y-%m"):
             return {}
 
-        # "Trong tháng" is only unambiguous after a lead naming the title month.
         period_text = rf"tháng\s+{month_name}(?:/{year})?"
-        if re.match(rf"Sản xuất công nghiệp {period_text}\b", body, re.I):
-            period_text = rf"(?:{period_text}|trong tháng)"
-        national = (
-            rf"Chỉ số sản xuất (?:toàn ngành )?công nghiệp \(IIP\) {period_text}\s+"
-            r"(?:ước(?: tính)?\s+)?"
+        national_prefix = r"Chỉ số sản xuất (?:toàn ngành )?công nghiệp \(IIP\) "
+        explicit = rf"{national_prefix}{period_text}\s+"
+        # A missing month or "trong tháng" is anchored to the immediately preceding
+        # opening with the same title month. An explicitly different month is rejected.
+        implied = (
+            rf"^Sản xuất công nghiệp {period_text}\b[^.]*\.\s+"
+            rf"{national_prefix}(?:trong tháng\s+)?"
         )
+        national = rf"(?:{explicit}|{implied})(?:ước(?: tính)?\s+)?"
         mom = r"\s+so với tháng trước(?:\s*\[\d+\])?\s+và\s+"
         prior_year = r"\s+so với cùng kỳ năm trước"
         rate = r"(?:tăng|giảm)\s+\d+(?:[,.]\d+)?%"
@@ -184,21 +186,31 @@ def facts(record, kind):
         capture("vn_release_iip_mom", national + captured + mom + rate + prior_year, period)
         capture("vn_release_iip_yoy", national + rate + mom + captured + prior_year, period)
         if not all(f"vn_release_iip_{key}" in result for key in ("mom", "yoy")):
-            return {}
+            result.clear()
 
-        # The sentence immediately after the national rates can break down that
-        # same monthly year-over-year comparison. End before YTD or regional data.
-        breakdowns = re.finditer(
-            national + rate + mom + rate + prior_year
-            + r"\.\s+((?:Chỉ số sản xuất công nghiệp ngành |Trong đó, ngành )"
-            r"(?:(?!\.\s|\.$).)+)\.(?=\s|$)",
-            body, re.I,
+        # A sector breakdown must be explicitly dated or follow the national
+        # comparisons immediately. A dated paragraph after a regional footnote is valid.
+        tail = r"(ngành (?:(?!\.\s|\.$).)+)\.(?=\s|$)"
+        sector_prefix = r"chỉ số sản xuất công nghiệp "
+        explicit_sectors = (
+            rf"(?:Trong {period_text},\s+{sector_prefix}|"
+            rf"{sector_prefix}(?=ngành [^;.]*?{period_text}\b))"
         )
-        body = " ".join(match[1] for match in breakdowns)
+        breakdowns = [
+            match[1] for match in re.finditer(explicit_sectors + tail, body, re.I)
+            if re.match(r"[^;]+" + prior_year + r"(?=;|$)", match[1], re.I)
+        ]
+        if result:
+            shared_basis = national + rate + mom + rate + prior_year + r"\.\s+"
+            breakdowns.extend(
+                match[1]
+                for match in re.finditer(shared_basis + rf"(?:{sector_prefix}|Trong đó, )" + tail, body, re.I)
+            )
+        body = ". ".join(breakdowns)
         for key, name in IIP_SECTORS.items():
             capture(
                 f"vn_release_iip_{key}_yoy",
-                rf"ngành {name}(?: tháng {month_name})?\s+{captured}"
+                rf"ngành {name}(?: {period_text})?\s+(?:ước(?: tính)?\s+)?{captured}"
                 rf"(?:{prior_year})?(?=[;.]|$)",
                 period,
             )
@@ -380,21 +392,23 @@ def load(asof, cache_dir, *, now=None, session=None):
         if not records:
             output["warnings"].append(kind + ": no valid dated release")
             continue
-        latest = records[0]
-        extracted = facts(latest, kind)
-        if not extracted:
-            output["warnings"].append(kind + ": period-specific values not extracted; no guess")
-            if kind == "iip":
-                for older in records[1:]:
-                    extracted = facts(older, kind)
-                    if extracted:
-                        latest = older
-                        break
-        output["metrics"].update(extracted)
-        output["releases"].append(
-            {k: v for k, v in latest.items() if k != "text"}
-            | {"extracted_facts": list(extracted), "source_connection_status": status}
-        )
+        # IIP releases sometimes publish the national pair and sector changes
+        # separately. Keep the newest dated observation for each comparison.
+        for index, record in enumerate(records if kind == "iip" else records[:1]):
+            extracted = facts(record, kind)
+            if not extracted and index == 0:
+                output["warnings"].append(kind + ": period-specific values not extracted; no guess")
+            retained = {
+                alias: value for alias, value in extracted.items()
+                if output["metrics"][alias]["value"] is None
+                or value["asof"] > output["metrics"][alias]["asof"]
+            }
+            output["metrics"].update(retained)
+            if index == 0 or retained:
+                output["releases"].append(
+                    {k: v for k, v in record.items() if k != "text"}
+                    | {"extracted_facts": list(retained), "source_connection_status": status}
+                )
     for release in published_facts(asof):
         added = []
         period = release["period"]

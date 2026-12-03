@@ -840,7 +840,8 @@ def apply_monthly_rate(bundle, alias, period, percent, published, url, **provena
         "status": "stale" if age > FRESHNESS["M"] else "available",
         "formula": (
             "Latest rate comes directly from the dated NSO release. Earlier observations, "
-            "where present, retain their original source. Published IIP rates are estimates."
+            "where present, retain their original source."
+            + (" Published IIP rates are estimates." if alias.startswith("vn_iip_") else "")
         ),
         "latest": observation,
         "observations": [*history, observation],
@@ -852,61 +853,26 @@ def apply_monthly_rate(bundle, alias, period, percent, published, url, **provena
     }
 
 
-def apply_iip_releases(bundle, releases):
-    """Prefer observed published IIP growth rates when same-period levels disagree."""
-    for alias in ("vn_iip_mom", "vn_iip_yoy"):
-        fact = releases.get("metrics", {}).get(alias.replace("vn_", "vn_release_", 1), {})
-        if (
-            fact.get("status") == "available"
-            and fact.get("value") is not None
-            and fact.get("unit") == "fraction"
-            and fact.get("source_content_sha256")
-        ):
-            apply_monthly_rate(
-                bundle, alias, fact["asof"], fact["value"] * 100, fact["published"], fact["source"],
-                source_content_sha256=fact["source_content_sha256"],
-            )
-
-
-def apply_cpi_yoy_release(bundle, release):
-    """Use the same-month official comparison if the new base lacks a prior-year level."""
+def apply_observed_monthly_releases(bundle, releases):
+    """Keep dated CPI and IIP rates current without deriving unobserved index levels."""
     series = bundle.get("series", {})
-    index = series.get("vn_cpi", {})
-    yoy = series.get("vn_cpi_yoy", {})
-    latest = index.get("latest")
-    fact = release.get("metrics", {}).get("vn_release_cpi_yoy", {})
-    if (
-        index.get("base_period") != "2024"
-        or not latest
-        or yoy.get("latest")
-        and yoy["latest"]["period"] == latest["period"]
-        or fact.get("asof") != latest["period"]
-        or fact.get("status") != "available"
-        or fact.get("unit") != "fraction"
-        or fact.get("value") is None
-    ):
-        return
-    observation = {
-        "period": latest["period"],
-        "period_end": latest["period_end"],
-        "value": fact["value"] * 100,
-        "published": fact["published"],
-    }
-    bundle["series"]["vn_cpi_yoy"] = {
-        "title": "Vietnam CPI year-over-year, official release",
-        "unit": "percent",
-        "frequency": "M",
-        "status": index["status"],
-        "formula": "Official published year-over-year rate for the same month; 2024 workbook lacks the prior-year index for a same-base calculation",
-        "latest": observation,
-        "observations": [observation],
-        "source_url": fact["source"],
-        **(
-            {"source_sha256": fact["source_content_sha256"]}
-            if fact.get("source_content_sha256") else {}
-        ),
-        "published": fact["published"],
-    }
+    for level_alias in ("vn_cpi", "vn_iip"):
+        level = series.get(level_alias, {}).get("latest")
+        level_period = level["period_end"][:7] if level else ""
+        for comparison in ("mom", "yoy"):
+            alias = f"{level_alias}_{comparison}"
+            fact = releases.get("metrics", {}).get(alias.replace("vn_", "vn_release_", 1), {})
+            if (
+                fact.get("status") == "available"
+                and fact.get("value") is not None
+                and fact.get("unit") == "fraction"
+                and fact.get("source_content_sha256")
+                and level_period <= fact["asof"] <= bundle["asof"][:7]
+            ):
+                apply_monthly_rate(
+                    bundle, alias, fact["asof"], fact["value"] * 100, fact["published"], fact["source"],
+                    source_content_sha256=fact["source_content_sha256"],
+                )
 
 
 def change(source, offset, freq, title):
