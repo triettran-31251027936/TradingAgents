@@ -405,6 +405,8 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 + cell(news_coverage.get("coverage") or "Mẫu tiêu đề và tóm tắt trong phạm vi nguồn.") + "\n"
             )
             if q.get("issuer_news"):
+                from desktop.petrolimex_tables import report_tables
+
                 text += "\n### Công bố trực tiếp của Petrolimex\n\n"
                 for row in q["issuer_news"]:
                     text += f"- {cell(row['published'][:10])} · [{cell(row['headline'])}]({row['url']})\n"
@@ -418,6 +420,9 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                         text += f"  - Công suất tối đa trong phạm vi nghiên cứu dự án SAF tại Việt Nam là {capacity} tấn/năm.\n"
                     for image in row.get("table_images", ()):
                         text += f"  - [Bảng công bố gốc]({image})\n"
+                for row in q["issuer_news"]:
+                    if tables := report_tables(row):
+                        text += "\n" + tables + "\n"
         text += "\nCoverage is limited to the recorded sources; domestic shareholder-dealing coverage is aggregator-reported and distinct from exchange-confirmed results; community RSS is a bounded unverified opinion sample, and missing social coverage is not zero sentiment. NSDP macro files may lag newer press releases; read each observation period and freshness warning.\n"
         comparison = (q.get("valuation_reconciliation") or {}).get("quote_comparison")
         if comparison:

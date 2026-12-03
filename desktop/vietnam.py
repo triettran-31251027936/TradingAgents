@@ -37,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 67
+VERSION = 68
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -896,6 +896,7 @@ def load(
             )
             sources.extend(receipt["sources"])
             warnings.extend(receipt["warnings"])
+            warnings.extend(receipt["table_warnings"])
             news, news_coverage = petrolimex_news.combine(news, news_coverage, disclosed, receipt)
         if news_coverage.get("status") in ("partial", "unavailable"):
             warnings.append(

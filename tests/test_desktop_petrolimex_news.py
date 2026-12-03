@@ -77,3 +77,57 @@ def test_petrolimex_saf_capacity_excludes_other_projects_and_issuer_news_merges_
     assert coverage["limit_reached"] and coverage["items_retained"] == 1
     assert coverage["aggregator"] == original
     assert coverage["pages_received"] == 3
+
+
+def test_petrolimex_volume_uses_verified_edition_period_and_mixed_units():
+    from desktop import petrolimex_tables as tables
+
+    edition, = tables.EDITIONS[tables.VOLUME_ARTICLE]
+    info = {
+        "published": edition["published"], "url": tables.VOLUME_ARTICLE,
+        "table_images": [edition["url"]],
+    }
+    proof = {"sha256": edition["sha256"], "url": edition["url"]}
+    facts, sources, warnings = tables.enrich(info, lambda _: (b"\xff\xd8\xffimage", proof))
+    assert sources == [proof] and not warnings
+    volume = facts["fuel_supply_and_domestic_sales"]
+    assert (volume["period_start"], volume["period_end"]) == ("2026-10-21", "2026-11-20")
+    assert volume["rows"][-1]["unit"] == "tấn" and volume["rows"][-1]["domestic_received"] is None
+    assert {row["unit"] for row in volume["rows"][:-1]} == {"m³"}
+    for row in volume["rows"]:
+        assert row["total_received"] == (row["domestic_received"] or 0) + (row["imported"] or 0)
+    report = tables.report_tables({"operating_facts": facts})
+    assert "| Mazut | tấn | 26.040 | — | 26.040 | 18.475 |" in report
+
+    wrong = {**proof, "sha256": "new-photo"}
+    facts, sources, warnings = tables.enrich(info, lambda _: (b"\xff\xd8\xffimage", wrong))
+    assert not facts and not sources and len(warnings) == 1
+    facts, sources, warnings = tables.enrich(
+        {**info, "published": "2026-11-30T14:00:00+07:00"},
+        lambda _: pytest.fail("Undated or changed editions should not fetch the image"),
+    )
+    assert not facts and not sources and len(warnings) == 1
+
+
+def test_petrolimex_price_edition_keeps_wholesale_and_fund_rates_separate():
+    from desktop import petrolimex_tables as tables
+
+    price, fund = tables.EDITIONS[tables.PRICE_ARTICLE]
+    table_urls = [price["url"], fund["url"]]
+    hashes = {table["url"]: table["sha256"] for table in (price, fund)}
+    replacements = []
+    for table in (price, fund):
+        replacements.append({"url": table["url"], "sha256": table["sha256"]})
+    facts, proof, warnings = tables.enrich(
+        {"published": price["published"], "url": tables.PRICE_ARTICLE, "table_images": table_urls},
+        lambda url: (b"\xff\xd8\xffimage", {"url": url, "sha256": hashes[url]}),
+    )
+    assert proof == replacements and not warnings
+    rows = facts["fuel_price_schedule"]["rows"]
+    assert len(rows) == 8
+    assert rows[0]["zone_1"] == 21050 and rows[0]["zone_2"] == 21470
+    assert all(row["sale_basis"] == "Bán lẻ" and row["unit"] == "VND/lít" for row in rows[:6])
+    assert all(row["sale_basis"] == "Bán buôn" and row["unit"] == "VND/kg" for row in rows[6:])
+    rates = facts["fuel_stabilization_unit_rates"]["rows"]
+    assert [row["levy_new"] for row in rates] == [1400, 500, 500, 1000]
+    assert all(row["disbursement_new"] == 0 for row in rates)

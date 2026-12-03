@@ -33,7 +33,7 @@ def text(node):
     return " ".join(node.get_text(" ", strip=True).split()) if node else ""
 
 
-def read(session, url):
+def read_source(session, url, name="Petrolimex issuer news"):
     with session.get(url, timeout=(5, 10), allow_redirects=False, stream=True) as response:
         response.raise_for_status()
         if response.status_code != 200 or response.url != url:
@@ -44,12 +44,17 @@ def read(session, url):
             if len(body) > MAX_BYTES:
                 raise ValueError("Petrolimex response exceeds limit")
     receipt = {
-        "name": "Petrolimex issuer news",
+        "name": name,
         "url": url,
         "retrieved_at": datetime.now(TZ).isoformat(),
         "sha256": hashlib.sha256(body).hexdigest(),
     }
-    return BeautifulSoup(bytes(body), "html.parser", from_encoding="utf-8"), receipt
+    return bytes(body), receipt
+
+
+def read(session, url):
+    body, receipt = read_source(session, url)
+    return BeautifulSoup(body, "html.parser", from_encoding="utf-8"), receipt
 
 
 def listing(page, channel):
@@ -196,9 +201,11 @@ def article(page, candidate, channel, cutoff, receipt):
 
 
 def collect(session, start, cutoff, limit):
+    from desktop.petrolimex_tables import enrich
+
     end = cutoff.date().isoformat()
     candidates = {}
-    sources, warnings = [], []
+    sources, warnings, table_warnings = [], [], []
     pages_received = raw_rows = 0
     for channel in CHANNELS:
         prior_oldest = None
@@ -236,6 +243,19 @@ def collect(session, start, cutoff, limit):
             sources.append(receipt)
             record = article(page, candidate, channel, cutoff, receipt)
             if record:
+                if record.get("table_images"):
+                    facts, verified_sources, issues = enrich(
+                        record, lambda url: read_source(session, url, "Petrolimex verified table image"),
+                    )
+                    record["table_coverage"] = {
+                        "images_linked": len(record["table_images"]),
+                        "tables_verified": len(facts),
+                        "warnings": issues,
+                    }
+                    if facts:
+                        record.setdefault("operating_facts", {}).update(facts)
+                    sources.extend(verified_sources)
+                    table_warnings.extend(issues)
                 records.append(record)
         except (requests.RequestException, ValueError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
@@ -248,6 +268,7 @@ def collect(session, start, cutoff, limit):
         "items_retained": len(records),
         "sources": sources,
         "warnings": warnings,
+        "table_warnings": table_warnings,
     }
 
 
