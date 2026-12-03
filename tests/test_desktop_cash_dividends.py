@@ -240,6 +240,37 @@ def test_trailing_yield_requires_stable_share_count_and_same_day_anchored_close(
     assert withheld["value"] is None and "do not match" in withheld["formula"]
 
 
+@pytest.mark.parametrize("fault", [None, "registration", "cash_right", "stock_right", "wrong_quote", "future"])
+def test_trailing_yield_can_use_latest_completed_close_with_separate_dates(fault):
+    from desktop.cash_dividends import trailing_yield
+
+    cash = {"record_date": "2026-08-05", "scheduled_payment_date": "2026-08-20",
+            "cash_vnd_per_eligible_share": 1200}
+    data = {"asof": "2026-12-03", "status": "available", "records": [cash]}
+    registry = {"status": "available", "registered_shares": 1000, "latest_registration_date": "2026-01-01",
+                "registration_history": [{"date": "2026-01-01", "change": 1000}]}
+    proof = {"verified": True, "registered_shares": 1000}
+    quote_day = "2026-12-02"
+    price = {"status": "anchored", "date": quote_day, "observed_close_vnd": 30_650}
+    if fault == "registration":
+        registry["latest_registration_date"] = data["asof"]
+    elif fault == "cash_right":
+        cash.update(record_date=data["asof"], scheduled_payment_date=data["asof"])
+    elif fault == "stock_right":
+        data["stock_rights"] = {"records": [{"record_date": data["asof"]}]}
+    elif fault == "wrong_quote":
+        price["date"] = "2026-12-01"
+    elif fault == "future":
+        quote_day = price["date"] = "2026-12-04"
+    result = trailing_yield(data, registry, proof, price, quote_date=quote_day)
+    if fault:
+        assert result["value"] is result["price_date"] is None
+    else:
+        assert result["value"] == pytest.approx(1200 / 30_650)
+        assert result["asof"] == "2026-12-03" and result["price_date"] == "2026-12-02"
+        assert "window ends 2026-12-03" in result["formula"]
+
+
 def test_stock_dividend_rebases_only_when_registered_change_matches_notice():
     from desktop.cash_dividends import trailing_yield
 

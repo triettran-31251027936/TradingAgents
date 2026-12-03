@@ -363,6 +363,13 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"Đã rà {dividends['listing_pages_reviewed']} trang với "
                     f"{dividends['listing_rows_reviewed']} dòng trong danh mục quyền VSDC.\n\n"
                 )
+            cash_yield = q["metrics"].get("cash_dividend_yield_365d") or {}
+            if cash_yield.get("value") is not None and cash_yield.get("price_date"):
+                value = f"{cash_yield['value']:.2%}".replace(".", ",")
+                text += (
+                    f"Lợi suất cổ tức tiền mặt 365 ngày là **{value}**, tính theo quyền công bố "
+                    f"đến {cell(cash_yield['asof'])} và giá đóng cửa phiên {cell(cash_yield['price_date'])}.\n\n"
+                )
             for row in dividends["records"]:
                 text += (
                     f"- {cell(row['record_date'])} · {row['cash_vnd_per_eligible_share']:,} VND/cp "

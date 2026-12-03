@@ -326,11 +326,13 @@ def rebase_entitlements(rows, registry, rights, asof):
     return total, factor
 
 
-def trailing_yield(data, registry, share_proof, close_basis):
+def trailing_yield(data, registry, share_proof, close_basis, *, quote_date=None):
     """Price-relative entitlement yield on the reconciled closing share basis."""
     asof = data["asof"]
+    price_day = quote_date or asof
     rows = data["records"]
     record_dates = [row["record_date"] for row in rows]
+    rights = data.get("stock_rights", {})
     reason = None
     total = None
     factor = None
@@ -343,11 +345,26 @@ def trailing_yield(data, registry, share_proof, close_basis):
         reason = "At least one published payment is still scheduled after the analysis date"
     elif not share_proof.get("verified") or not registry or not registry.get("registration_history"):
         reason = "Common-share basis is unverified"
-    elif close_basis.get("status") != "anchored" or close_basis.get("date") != asof or not close or close <= 0:
-        reason = "No independently anchored closing price for the analysis date"
+    elif (
+        price_day > asof or close_basis.get("status") != "anchored"
+        or close_basis.get("date") != price_day or not close or close <= 0
+    ):
+        reason = "No independently anchored price for the canonical completed session"
+    elif price_day < asof and (
+        registry.get("status") != "available"
+        or not registry.get("latest_registration_date") or registry["latest_registration_date"] > price_day
+        or not registry.get("registered_shares")
+        or registry.get("registered_shares") != share_proof.get("registered_shares")
+    ):
+        reason = "Cannot reconcile the closing and analysis date share basis"
+    elif price_day < asof and (
+        any(price_day < day <= asof for day in record_dates)
+        or any(price_day < row["record_date"] <= asof for row in rights.get("records", ()))
+    ):
+        reason = "A shareholder record date falls after the latest completed close"
     else:
         try:
-            total, factor = rebase_entitlements(rows, registry, data.get("stock_rights", {}), asof)
+            total, factor = rebase_entitlements(rows, registry, rights, asof)
         except ValueError as exc:
             reason = str(exc)
     formula = (
@@ -361,6 +378,8 @@ def trailing_yield(data, registry, share_proof, close_basis):
             f" Pre-event entitlements multiplied by the registered pre/post share factor {factor:.10g}; "
             f"rebased cash total {total:.10g} VND/share. Aggregate basis; holder-specific rounding can differ."
         )
+    if total is not None:
+        formula += f" Cash-entitlement window ends {asof}. The independently anchored close is from {price_day}."
     return {
         "value": total / close if total is not None else None,
         "unit": "fraction",
@@ -368,5 +387,6 @@ def trailing_yield(data, registry, share_proof, close_basis):
         "source": "VSDC corporate-rights notices and share registry; "
         + (close_basis.get("source") or "CafeF") + " actual session close",
         "asof": asof,
+        "price_date": price_day if total is not None else None,
         "status": "available" if total is not None else "missing",
     }

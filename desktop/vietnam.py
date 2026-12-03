@@ -37,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 64
+VERSION = 65
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1368,11 +1368,11 @@ def load(
             cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
             metrics.update(cash_dividends.metrics(cash_dividend_evidence))
             dividend_close = price_basis
-            if not price_basis and prices[-1]["date"] == asof and cash_dividend_evidence["status"] == "available":
+            if not price_basis and cash_dividend_evidence["status"] == "available":
                 _, dividend_close = anchor_history(prices[-1:], ticker, fetch)
             share_proof = valuation_proof.get("registered_share_reconciliation", {})
             dividend_yield = cash_dividends.trailing_yield(
-                cash_dividend_evidence, registry, share_proof, dividend_close
+                cash_dividend_evidence, registry, share_proof, dividend_close, quote_date=prices[-1]["date"],
             )
             metrics["cash_dividend_yield_365d"] = dividend_yield
             cash_dividend_evidence = {
