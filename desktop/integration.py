@@ -300,6 +300,24 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 "Các kỳ chín tháng lấy từ cùng một báo cáo. "
                 f"[Báo cáo gốc, mã số 10 và 30]({source['url']}#page={source['pdf_page']})\n\n"
             )
+            ttm = operating.get("ttm_as_reported") or {}
+            if ttm.get("status") == "available":
+                q4 = ttm["fourth_quarter_2025"]
+                margin = f"{ttm['operating_margin']:.2%}".replace(".", ",")
+                text += "### Kết quả hoạt động 12 tháng theo số liệu từng kỳ công bố\n\n"
+                text += (
+                    f"Từ {cell(ttm['period_start'])} đến {cell(ttm['period_end'])}, doanh thu thuần là "
+                    f"{ttm['net_sales_vnd']:,} VND, lợi nhuận hoạt động là "
+                    f"{ttm['operating_profit_vnd']:,} VND và biên lợi nhuận là {margin}. "
+                    f"Lợi nhuận hoạt động quý IV/2025 là {q4['operating_profit_vnd']:,} VND, "
+                    "tính từ số cả năm đã kiểm toán trừ 9 tháng đầu năm công bố lần đầu. "
+                    "Tổng 12 tháng cộng quý IV/2025 với 9 tháng 2026, đi qua thời điểm thay đổi "
+                    "cách trình bày kế toán. Dùng hai kỳ 9 tháng ở trên để so sánh cùng chuẩn trình bày. "
+                    f"[Thuyết minh 32 về phân loại lại]({ttm['restatement_note_url']})\n\n"
+                )
+                for doc in ttm["sources"]:
+                    text += f"- [{cell(doc['name'])}]({doc['url']}#page={doc['pdf_page']})\n"
+                text += "\n"
         notes = q.get("debt_notes") or {}
         if notes.get("status") == "available":
             text += "\n### Số dư trái phiếu theo tháng đáo hạn công bố\n\n"

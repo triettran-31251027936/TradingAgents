@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 75
+VERSION = 76
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1140,10 +1140,18 @@ def load(
                 warnings.append(f"{ticker} operating disclosure: {type(exc).__name__}")
             if operating_disclosure:
                 metrics.update(operating_disclosures.metrics(operating_disclosure))
+                ttm = operating_disclosure["ttm_as_reported"]
                 for key in ("operating_profit_ttm", "operating_margin_ttm"):
                     if metrics[key]["value"] is None:
-                        metrics[key]["formula"] += " See published nine-month data in operating_disclosure."
+                        metrics[key]["formula"] += (
+                            " Comparable TTM requires a full-year 2025 figure on the current reporting basis. "
+                            "See the published nine-month data in operating_disclosure."
+                        )
                 sources.append(operating_disclosure["source"])
+                if ttm["status"] == "available":
+                    sources.extend(ttm["sources"])
+                else:
+                    warnings.append(f"{ticker} as-reported TTM could not verify its historical filing: {ttm['reason']}")
         from desktop.financial_metrics import reconcile
 
         reconciliation = {

@@ -351,6 +351,13 @@ class Runtime:
                     "including the restated previous-year column. Report them with their stated periods. "
                     "A same-basis full-year 2025 value is needed to roll forward a comparable TTM.\n"
                 )
+                if self.quant["operating_disclosure"].get("ttm_as_reported", {}).get("status") == "available":
+                    text += (
+                        "Use operating_profit_ttm_as_reported and operating_margin_ttm_as_reported for the "
+                        "12 months spanning the presentation change. The fourth quarter of 2025 retains the "
+                        "earlier presentation. Label these values as reported across the change. Use the "
+                        "published nine-month comparison when assessing like-for-like changes.\n"
+                    )
             if "net_borrowings" in self.quant["metrics"]:
                 text += (
                     "\nBORROWINGS AND CASH FLOW: net_borrowings is borrowings minus cash; "
