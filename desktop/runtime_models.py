@@ -227,7 +227,7 @@ class Runtime:
         names = (
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
-            "operating_disclosure",
+            "operating_disclosure", "valuation_reconciliation",
         )
         return {
             "role": role,
@@ -355,6 +355,14 @@ class Runtime:
                 text += "\nBANK ACCOUNTING: Metrics marked not_applicable are excluded industrial definitions, not missing bank observations; do not reconstruct them or treat them as zero. Use bank-specific NII, TOI, signed expenses, gross/net loans, provisions and customer deposits. bank_accounting_loan_deposit_ratio is NOT the SBV regulatory LDR; do not compare it with a regulatory cap. bank_provider_* are current observed provider ratios with unverified denominator/lookback, not independently reconstructed NIM/NPL/CASA. Preserve accounting signs; a negative provider CIR/provision ratio is not negative economic cost. Do not infer CASA, NPL groups, earning assets, risk-weighted assets or CAR from industrial statement fields.\n"
             if self.quant.get("share_registry"):
                 text += "\nSHARE BASIS: VSDC registered shares alone are NOT outstanding shares or free float. derived_from_reconciled_share_snapshot uses the canonical close, current registration/broker counts and reported charter/zero treasury/zero preferred. A later registration requires a validated stock_dividend_bridge. derived_from_dated_registration_notice uses the separately anchored historical close and the dated VSDC notice matched to reported charter/zero treasury/zero preferred. A stock_dividend_bridge, when present, adds the sole dated VSDC stock dividend to the shares reconciled at statement period-end after verifying the issuer capital change and its publication date; it does not increase reported total equity. This basis does not use current broker counts. State the financial-statement period and latest-reported share basis; undisclosed later buybacks are not ruled out. A provider quote mismatch remains visible and provider P/E/P/B cannot be substituted for the calculated ratios.\n"
+            if self.quant.get("valuation_reconciliation", {}).get("registered_share_reconciliation", {}).get("treasury_rollforward"):
+                text += (
+                    "\nCONSOLIDATED TREASURY ROLL-FORWARD: The issuer explicitly reported subsidiary-held shares "
+                    "at the reviewed period end. The next equity roll-forward confirms the same reported movements "
+                    "and carrying balance. Treat the adjusted ordinary count as a reconstruction from those filings. "
+                    "Use its anchored price for canonical valuation and keep the registered, treasury-adjusted and "
+                    "provider share counts distinct. Do not call the adjusted count free float.\n"
+                )
             dividends = self.quant.get("cash_dividends") or {}
             if any(dividends.get(key, {}).get("records") for key in ("stock_rights", "upcoming_stock_rights")):
                 text += (

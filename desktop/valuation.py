@@ -16,11 +16,11 @@ from desktop.financial_metrics import number, period, ttm
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-def reconcile_registered_shares(book, registry, profile, target, asof, preferred):
+def reconcile_registered_shares(book, registry, profile, target, asof, preferred, *, treasury_rollforward=None):
     """Reconcile a current registry count to broker counts and reported equity.
 
-    Match registered shares to published capital and zero reported treasury
-    and preferred capital. A sole later stock dividend requires a dated VSDC
+    Match registered shares to published capital and zero preferred capital.
+    Nonzero treasury requires a scoped issuer roll-forward. A sole later stock dividend requires a dated VSDC
     notice and the corresponding issuer disclosure. The reported share basis
     cannot establish whether unreported post-statement buybacks occurred.
     """
@@ -141,8 +141,32 @@ def reconcile_registered_shares(book, registry, profile, target, asof, preferred
             raise ValueError(
                 "Statement-period share basis * par does not reconcile to reported charter capital"
             )
-        if treasury_value != 0 or preferred != 0:
+        if preferred != 0:
             raise ValueError("Treasury/preferred capital is non-zero or unknown")
+        if treasury_value != 0:
+            evidence = treasury_rollforward or {}
+            event = evidence.get("registration_change", {})
+            latest = [r for r in registry.get("registration_history", []) if r.get("date") == event.get("date")]
+            if (
+                evidence.get("ticker") != registry.get("ticker")
+                or evidence.get("statement_period") != end
+                or evidence.get("published", "")[:10] != published
+                or evidence.get("par_value_vnd") != par
+                or evidence.get("registered_ordinary_shares") != statement_count
+                or statement_count != count
+                or treasury_value is None or evidence.get("treasury_carrying_vnd") != treasury_value
+                or len(latest) != 1 or registry["latest_registration_date"] != event.get("date")
+                or latest[0].get("change") != event.get("change")
+                or latest[0].get("reason", "").casefold() != event.get("reason")
+            ):
+                raise ValueError("Treasury/preferred capital is non-zero or unknown")
+            quantity = evidence["valuation_ordinary_shares"]
+            if (
+                type(quantity) is not int or not 0 < quantity < count
+                or quantity != count - evidence["reviewed_treasury_shares"]
+            ):
+                raise ValueError("Treasury roll-forward share count does not reconcile")
+            proof.update(treasury_rollforward=evidence, valuation_ordinary_shares=quantity)
         proof["verified"] = True
     except (ValueError, KeyError, TypeError) as exc:
         proof["reason"] = str(exc)
@@ -174,7 +198,8 @@ def parent_equity(book, target, field):
 
 
 def extend(
-    book, prices, raw, asof, observed_at, add, field, *, company_profile=None, share_registry=None, price_basis=None
+    book, prices, raw, asof, observed_at, add, field, *, company_profile=None, share_registry=None,
+    price_basis=None, treasury_rollforward=None,
 ):
     profit, reconciliation, window = ttm(
         book["income"], field(book, "income", "Attributable to parent company")
@@ -308,18 +333,23 @@ def extend(
         reason = reason + "; " + note if not aligned else note
     market_verified = bool(market and aligned)
     registry_proof = reconcile_registered_shares(
-        book, share_registry, profile, end, asof, preferred
+        book, share_registry, profile, end, asof, preferred, treasury_rollforward=treasury_rollforward,
     )
     historical = registry_proof.get("source_basis") == "dated_registration_notice"
-    if historical and registry_proof["verified"] and not (
+    rolled_treasury = registry_proof.get("treasury_rollforward")
+    anchored_close = bool(
         price_basis and price_basis.get("status") == "anchored"
         and price_basis.get("date") == asof
         and price_basis.get("observed_close_vnd") == close
-    ):
+        and same_session_close
+    )
+    if historical and registry_proof["verified"] and not anchored_close:
         registry_proof.update(verified=False, reason="No independently anchored close on analysis date")
     if registry_proof.get("stock_dividend_bridge") and not same_session_close:
         registry_proof.update(verified=False, reason="A completed close on the analysis date is required after the stock dividend")
-    independent = bool(registry_proof["verified"] and close is not None and close > 0)
+    independent = bool(
+        registry_proof["verified"] and close is not None and close > 0 and (not rolled_treasury or anchored_close)
+    )
     if historical and not independent:
         reason = registry_proof["reason"]
     share_conflict = bool(
@@ -329,7 +359,9 @@ def extend(
         and share_registry.get("registered_shares") != shares
     )
     provider_verified = bool(market_verified and preferred == 0 and not share_conflict)
-    verified = bool(provider_verified or independent)
+    nonzero_treasury = bool(registry_proof.get("treasury_capital")) or bool(treasury_rollforward)
+    use_provider_cap = market_verified and not share_conflict and not nonzero_treasury
+    verified = bool((provider_verified and not nonzero_treasury) or independent)
     shares_reconciled = bool(
         use_profile and registry_proof["verified"] and not historical
         and shares == registry_proof["registered_shares"]
@@ -340,7 +372,13 @@ def extend(
         and chosen.get("organCode") == issuer_code
         and chosen.get("ratioType") == "RATIO_TTM"
     )
-    calculated_cap = close * registry_proof["registered_shares"] if independent else cap
+    common_shares = (
+        registry_proof.get("valuation_ordinary_shares", registry_proof.get("registered_shares"))
+        if independent else shares
+    )
+    calculated_cap = close * common_shares if independent else cap
+    if nonzero_treasury and not independent:
+        reason = registry_proof.get("reason") or "No independently anchored close for the treasury-adjusted valuation"
     if share_conflict:
         reason = (
             "VSDC registration count conflicts with the provider share count; valuation withheld"
@@ -380,12 +418,14 @@ def extend(
         canonical_close_matches_analysis_date=same_session_close,
         preferred_capital=preferred,
         preferred_field=preferred_fields[0] if len(preferred_fields) == 1 else None,
-        status="derived_from_dated_registration_notice"
+        status="derived_from_consolidated_treasury_rollforward"
+        if independent and rolled_treasury
+        else "derived_from_dated_registration_notice"
         if independent and historical
         else "derived_from_reconciled_share_snapshot"
         if independent and not provider_verified
         else "verified_current_inputs"
-        if provider_verified
+        if provider_verified and not nonzero_treasury
         else "market_verified_valuation_withheld"
         if market_verified
         else "withheld",
@@ -409,7 +449,8 @@ def extend(
             + (registry_proof.get("notice_url") or registry_proof["source_url"])
             + " observed "
             + registry_proof["observed_at"]
-            + "; charter/zero treasury/zero preferred as reported "
+            + ("; less subsidiary-held shares rolled forward from issuer filings as of "
+               if rolled_treasury else "; charter/zero treasury/zero preferred as reported ")
             + registry_proof["statement_period"]
             + ("; plus dated VSDC stock-dividend issuance" if registry_proof.get("stock_dividend_bridge") else "")
         )
@@ -457,18 +498,25 @@ def extend(
             share_registry.get("source_url", "VSDC"),
             asof,
         )
+    if rolled_treasury:
+        add(
+            "valuation_ordinary_shares", registry_proof["valuation_ordinary_shares"], "shares",
+            "Registered voting ordinary shares less subsidiary-held ordinary shares carried forward from issuer filings",
+            rolled_treasury["quarter_rollforward_url"], registry_proof["statement_period"],
+        )
     emit(
         "market_cap_at_canonical_close",
-        calculated_cap if (market_verified and not share_conflict) or independent else None,
+        calculated_cap if use_provider_cap or independent else None,
         "VND",
-        (
+        "Independently anchored close × (issuer voting ordinary shares less subsidiary-held shares rolled forward from consolidated filings)"
+        if independent and rolled_treasury else (
             "Canonical completed close * registration/charter-reconciled ordinary-share basis; "
             + ("including the dated post-statement stock dividend; " if registry_proof.get("stock_dividend_bridge") else "no post-statement registration change; ")
             + "zero reported treasury/preferred; subsequent undisclosed buybacks not ruled out"
         )
         if independent
         else "Observed market cap, only when cap/shares matches canonical completed close and current issuer inputs or a statistics period matching published statements",
-        allow=(market_verified and not share_conflict) or independent,
+        allow=use_provider_cap or independent,
     )
     emit(
         "pe_ttm",
@@ -482,13 +530,14 @@ def extend(
         "ratio",
         "Market cap / positive parent-attributable equity at published TTM end; preferred capital must be explicitly zero",
     )
-    common_shares = registry_proof["registered_shares"] if independent else shares
     emit(
         "book_value_per_common_share",
         end_equity / common_shares if verified and end_equity is not None else None,
         "VND/share",
         f"Positive parent-attributable equity ({end_note}) divided by the verified common-share "
-        "basis used for P/B. Share count as of the analysis date.",
+        "basis used for P/B. "
+        + ("Subsidiary-held stock rolled forward from the reviewed period." if rolled_treasury
+           else "Share count as of the analysis date."),
     )
     comparison_aligned = bool(
         chosen

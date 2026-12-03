@@ -403,7 +403,17 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             shares = (q.get("valuation_reconciliation") or {}).get(
                 "registered_share_reconciliation"
             )
-            if shares and shares.get("verified"):
+            treasury = (shares or {}).get("treasury_rollforward")
+            if treasury and shares.get("verified"):
+                text += (
+                    f"VSDC ghi {shares['registered_shares']:,} cổ phiếu đăng ký. "
+                    f"Báo cáo soát xét bán niên ghi {treasury['reviewed_treasury_shares']:,} cổ phiếu do công ty con nắm giữ. "
+                    f"Bảng biến động vốn quý III có cùng số dư và nghiệp vụ cổ phiếu quỹ. "
+                    f"Cơ sở định giá sau đối chiếu là {shares['valuation_ordinary_shares']:,} cổ phiếu. "
+                    "Số điều chỉnh phản ánh biến động đã công bố đến kỳ báo cáo. "
+                    f"[Bảng vốn chủ sở hữu quý III]({treasury['quarter_rollforward_url']})\n\n"
+                )
+            elif shares and shares.get("verified"):
                 historical = shares.get("source_basis") == "dated_registration_notice"
                 share_source = shares.get("notice_url") if historical else shares.get("source_url")
                 basis = (

@@ -44,7 +44,10 @@ def independent_fixture():
     return book, raw, profile, registry
 
 
-def independent_calculate(book, raw, profile, registry, *, price_basis=None, price_date="2026-03-02"):
+def independent_calculate(
+    book, raw, profile, registry, *, price_basis=None, price_date="2026-03-02",
+    asof="2026-03-02", treasury_rollforward=None,
+):
     result = {}
 
     def add(name, value, unit, formula, source, stamp):
@@ -54,13 +57,14 @@ def independent_calculate(book, raw, profile, registry, *, price_basis=None, pri
         book,
         [{"date": price_date, "close": 10}],
         raw,
-        "2026-03-02",
-        datetime(2026, 3, 2, 12, tzinfo=TZ),
+        asof,
+        datetime.fromisoformat(asof + "T12:00:00").replace(tzinfo=TZ),
         add,
         field,
         company_profile=profile,
         share_registry=registry,
         price_basis=price_basis,
+        treasury_rollforward=treasury_rollforward,
     )
     return result, proof
 
@@ -78,6 +82,67 @@ def test_independent_share_basis_computes_with_canonical_price_and_retains_misma
     assert r["registered_shares"]["value"] == 100
     assert "registration/charter-reconciled" in r["market_cap_at_canonical_close"]["formula"]
     assert "vsdc.vn" in r["pe_ttm"]["source"]
+
+
+@pytest.mark.parametrize("fault", [None, "price", "stale_price", "carrying", "registration", "source"])
+def test_consolidated_treasury_valuation_requires_reconciled_filings_and_close(tmp_path, monkeypatch, fault):
+    from desktop import treasury_disclosures
+
+    book, raw, profile, registry = independent_fixture()
+    count, group_count = 7_762_186_429, 7_660_116_468
+    day = "2026-12-02"
+    stamp = day + "T12:00:00+07:00"
+    book["income"]["quarters"].extend(
+        {"yearReport": 2026, "lengthReport": q, "profit": amount}
+        for q, amount in enumerate((15, 20, 25), 1)
+    )
+    prior, current = book["balance"]["quarters"]
+    prior.update(yearReport=2025, lengthReport=3, publicDate="2025-10-30")
+    current.update(
+        yearReport=2026, lengthReport=3, publicDate="2026-10-30",
+        capital=77_621_864_000_000, treasury=-714_713_000_000,
+    )
+    documents = []
+    monkeypatch.setattr(treasury_disclosures, "verified_document", lambda doc, *_a, **_k: documents.append(doc))
+    assert treasury_disclosures.load("VIC", "2026-10-29", tmp_path, book) is None
+    evidence = treasury_disclosures.load("VIC", day, tmp_path, book)
+    assert len(documents) == 3 and evidence["valuation_ordinary_shares"] == group_count
+    event = evidence["registration_change"].copy()
+    profile.update(ticker="VIC.VN", observed_at=stamp)
+    profile["market"].update(numberOfSharesMktCap=count, issueShare=count, currentPrice=10, marketCap=count * 10)
+    registry.update(
+        ticker="VIC.VN", observed_at=stamp, registered_shares=count, par_value_vnd=10_000,
+        latest_registration_date=event["date"], registration_history=[event],
+    )
+    raw["data"][0].update(yearReport=2026, quarter=3, numberOfSharesMktCap=count, marketCap=count * 10)
+    anchor = {"date": day, "status": "anchored", "observed_close_vnd": 10}
+    price_day = day
+    if fault == "price":
+        anchor = None
+    elif fault == "stale_price":
+        price_day = "2026-12-01"
+    elif fault == "carrying":
+        current["treasury"] -= 1_000_000
+    elif fault == "registration":
+        event["change"] -= 1
+    elif fault == "source":
+        evidence = None
+    result, proof = independent_calculate(
+        book, raw, profile, registry, asof=day, price_date=price_day, price_basis=anchor,
+        treasury_rollforward=evidence,
+    )
+    assert result["registered_shares"]["value"] == result["shares_marketcap_observed"]["value"] == count
+    assert proof["marketcap_price_aligned"]  # The provider match alone cannot unlock consolidated values.
+    if fault:
+        assert result["market_cap_at_canonical_close"]["value"] is None
+        assert result["pe_ttm"]["value"] is None and result["pb"]["value"] is None
+    else:
+        assert proof["status"] == "derived_from_consolidated_treasury_rollforward"
+        assert result["valuation_ordinary_shares"]["value"] == group_count
+        assert result["market_cap_at_canonical_close"]["value"] == 10 * group_count
+        assert result["pe_ttm"]["value"] == pytest.approx(group_count / 10)
+        assert result["pb"]["value"] == pytest.approx(group_count / 60)
+        assert result["book_value_per_common_share"]["value"] == pytest.approx(600 / group_count)
 
 
 @pytest.mark.parametrize(

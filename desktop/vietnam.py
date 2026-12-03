@@ -36,7 +36,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 61
+VERSION = 62
 PORTFOLIO_COVERAGE_VERSION = 1
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -411,6 +411,7 @@ def compute(
     share_registry=None,
     price_source="Vietcap OHLCV",
     price_basis=None,
+    treasury_rollforward=None,
 ):
     df = pd.DataFrame(rows).set_index("date")
     close = df["close"]
@@ -651,6 +652,7 @@ def compute(
         company_profile=company_profile,
         share_registry=share_registry,
         price_basis=price_basis,
+        treasury_rollforward=treasury_rollforward,
     )
     if valuation_proof is not None:
         valuation_proof.update(proof)
@@ -947,6 +949,18 @@ def load(
                 warnings.append(
                     "VSDC share registry: " + registry.get("reason", registry["status"])
                 )
+        treasury_rollforward = None
+        if ticker == "VIC" and not prices_only:
+            from desktop import treasury_disclosures
+
+            try:
+                treasury_rollforward = treasury_disclosures.load(ticker, asof, cache_dir, book)
+            except (OSError, ValueError, requests.RequestException) as exc:
+                warnings.append(f"{ticker} treasury disclosures: {type(exc).__name__}")
+            if treasury_rollforward:
+                sources.extend(treasury_rollforward["sources"])
+                if not price_basis and prices[-1]["date"] == asof:
+                    prices, price_basis = anchor_history(prices, ticker, fetch)
         valuation_proof = {}
         metrics, missing = compute(
             prices,
@@ -959,6 +973,7 @@ def load(
             company_profile=company_profile,
             share_registry=registry,
             price_basis=price_basis,
+            treasury_rollforward=treasury_rollforward,
             price_source=(
                 f"Vietcap OHLCV / {price_basis.get('source', 'CafeF')} session-price anchor"
                 if price_basis.get("status") == "anchored"
