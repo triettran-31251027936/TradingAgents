@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 76
+VERSION = 77
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -229,7 +229,8 @@ def portfolio_buy_coverage(bundle):
         and news.get("start_date")
         and news.get("pages_received", 0) > 0
         and (
-            news.get("status") in {"available", "partial"} and news.get("items_retained", 0) > 0
+            news.get("status") in {"available", "partial"}
+            and news.get("ticker_items_retained", news.get("items_retained", 0)) > 0
             or news.get("status") == "empty_sample"
             and news.get("provider_last_page_reached") is True
         )
@@ -909,6 +910,15 @@ def load(
             warnings.extend(receipt["warnings"])
             warnings.extend(receipt["table_warnings"])
             news, news_coverage = petrolimex_news.combine(news, news_coverage, disclosed, receipt)
+        if not prices_only and (ticker == "VIC" or not news):
+            from desktop import company_news
+
+            news_session = requests_scope.enter_context(requests.Session())
+            news_session.headers.update({"User-Agent": "TradingAgents-Research/0.8"})
+            news, news_coverage, news_sources = company_news.supplement(
+                news_session, ticker, cutoff, news, news_coverage, cache_dir=cache_dir,
+            )
+            sources.extend(news_sources)
         if news_coverage.get("status") in ("partial", "unavailable"):
             warnings.append(
                 "Company news source incomplete/unavailable; empty sample is not no news"
@@ -1617,9 +1627,9 @@ def capsule(bundle, *, compact=False):
         if section in bundle:
             decoded[section] = bundle[section]
     if "company_news" not in decoded:
-        issuer_news = [row for row in bundle.get("news", ()) if row.get("source") == "Petrolimex"]
-        if issuer_news:
-            decoded["company_news"] = {"items": issuer_news}
+        attributed_news = [row for row in bundle.get("news", ()) if row.get("source")]
+        if attributed_news:
+            decoded["company_news"] = {"items": attributed_news}
     if bundle.get("cash_dividends"):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):

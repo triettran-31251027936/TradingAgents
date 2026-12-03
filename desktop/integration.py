@@ -154,6 +154,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "domestic_social": quant.get("domestic_social", {}),
             "news_coverage": quant.get("news_coverage", {}),
             "issuer_news": [row for row in quant.get("news", ()) if row.get("source") == "Petrolimex"],
+            "supplemental_news": [row for row in quant.get("news", ()) if row.get("source") in {"CafeF", "VinFast"}],
             "market_news": quant.get("market_news", {}),
             "quote_date": quant["prices"][-1]["date"],
             "metrics": quant["metrics"],
@@ -422,6 +423,17 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 + f"Trạng thái: {cell(news_coverage.get('status'))}; chạm giới hạn: {cell(news_coverage.get('limit_reached'))}. "
                 + cell(news_coverage.get("coverage") or "Mẫu tiêu đề và tóm tắt trong phạm vi nguồn.") + "\n"
             )
+            if supplemental := q.get("supplemental_news"):
+                text += "\n### Tin bổ sung được dùng trong phân tích\n\n"
+                for row in supplemental:
+                    attribution = "VinFast · PR Newswire" if row["source"] == "VinFast" else "CafeF · tiêu đề gắn mã"
+                    text += f"- {cell(row['published'][:10])} · {attribution} · [{cell(row['headline'])}]({row['url']})\n"
+                    if deal := row.get("announced_acquisition"):
+                        text += (
+                            f"  - {cell(deal['subject'])} đã ký thỏa thuận mua với giá công bố khoảng "
+                            f"{deal['announced_consideration_usd_approx']:,} USD. Dự kiến hoàn tất "
+                            f"{cell(deal['expected_close_period'])} nếu đủ điều kiện và được cơ quan có thẩm quyền phê duyệt.\n"
+                        )
             if q.get("issuer_news"):
                 from desktop.petrolimex_tables import report_tables
 

@@ -147,6 +147,11 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
     messages = runtime.prompt([HumanMessage(content="Synthetic portfolio input")], "Portfolio Manager")
     assert runtime._capture("Portfolio Manager", decision, value=messages).execution.action == "Buy"
 
+    evidence["news_coverage"].update(status="available", items_retained=1, ticker_items_retained=0)
+    assert not vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
+    evidence["news_coverage"]["ticker_items_retained"] = 1
+    assert vietnam.portfolio_buy_coverage(evidence)["meets_minimum"]
+
 
 def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path, monkeypatch):
     body = b"%PDF synthetic receipt"
