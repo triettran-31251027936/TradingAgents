@@ -325,6 +325,13 @@ class Runtime:
                     "decision risk independent of company quality. Explain these gaps:\n"
                     + "\n".join(coverage["missing"])
                 )
+            if coverage["insider_window"]["verified_empty_public_sample"]:
+                text += (
+                    "\nINSIDER DATA COVERAGE: The dated issuer index, VSDC transfer listing and CafeF "
+                    "sample were reviewed. Their empty recent sample is sufficient coverage for assessment. "
+                    "Describe it as an observed sample, and report the dates not covered by signed governance reports. "
+                    "Do not infer an absence of transactions outside these observed sources.\n"
+                )
             if role == "Market Analyst":
                 text += (
                     "\nMARKET VERIFICATION: market_snapshot supplies recent completed OHLCV and "

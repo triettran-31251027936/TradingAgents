@@ -36,8 +36,8 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 62
-PORTFOLIO_COVERAGE_VERSION = 1
+VERSION = 63
+PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
 
@@ -190,6 +190,7 @@ def _published(row, asof):
 
 def portfolio_buy_coverage(bundle):
     """Minimum observable inputs for a new allocation, checked independently of model output."""
+    from desktop.issuer_disclosures import verified_empty_notices
     from desktop.issuer_governance import period_reports, uncovered_periods
 
     day = bundle["analysis_date"]
@@ -234,33 +235,52 @@ def portfolio_buy_coverage(bundle):
     insider_start = (date.fromisoformat(day) - timedelta(days=365)).isoformat()
     reports = period_reports(insider)
     report_gaps = uncovered_periods(reports, insider_start, day)
+    index = insider.get("issuer_disclosure_index") or {}
     recent_announcements = sum(
         insider_start <= (row.get("source_announcement_date") or "") <= day
         for row in insider.get("records", ())
     )
-    if not (
+    complete_sample = bool(
         insider.get("asof") == day
         and observed and observed <= day
         and insider.get("source_url")
         and insider.get("status") == "available"
         and insider.get("retrieved_count") is not None
         and insider.get("retrieved_count") == insider.get("source_total")
-        and recent_announcements > 0
-    ):
+    )
+    bounded_empty_sample = bool(
+        complete_sample and recent_announcements == 0 and reports
+        and (not report_gaps or (len(report_gaps) == 1 and report_gaps[0]["start"] > insider_start))
+        and all(r.get("reported_transactions") == 0 and r["published"] <= day for r in reports)
+        and (insider.get("retrieved_at") or "")[:10] == day and not insider.get("warnings")
+        and verified_empty_notices(
+            index, insider.get("vsdc_transfers") or {}, bundle.get("share_registry") or {},
+            bundle.get("ticker"), insider_start, day,
+        )
+    )
+    limitations = []
+    if bounded_empty_sample:
+        text = "Nội bộ: đã rà danh mục công bố BIDV, nguồn chuyển quyền VSDC và CafeF. Mẫu không có thông báo giao dịch khớp."
+        if report_gaps:
+            gap, = report_gaps
+            text += f" Báo cáo quản trị chưa xác nhận giai đoạn {gap['start']} đến {gap['end']}."
+        limitations.append(text)
+    elif not (complete_sample and recent_announcements > 0):
         missing.append("Nội bộ: chưa xác minh được mẫu thông báo gần đây trong cửa sổ 365 ngày")
         if reports and report_gaps:
             missing[-1] += (
                 ". Kỳ chưa được báo cáo quản trị xác nhận: "
                 + ", ".join(f"{gap['start']} đến {gap['end']}" for gap in report_gaps)
             )
-    index = insider.get("issuer_disclosure_index") or {}
     return {
         "meets_minimum": not missing,
         "missing": missing,
+        "limitations": limitations,
         "insider_window": {
             "start": insider_start,
             "end": day,
             "announcements_in_sample": recent_announcements,
+            "verified_empty_public_sample": bounded_empty_sample,
             **({"issuer_report_gaps": report_gaps} if reports else {}),
             **({"issuer_index": {
                 "status": index.get("status"),

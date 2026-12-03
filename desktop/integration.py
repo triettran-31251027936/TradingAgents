@@ -260,6 +260,8 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 else "Không đủ dữ liệu để xét mua.\n\n"
                 + "\n".join("- " + cell(gap) for gap in coverage["missing"]) + "\n\n"
             )
+            for limitation in coverage.get("limitations", []):
+                text += "- " + cell(limitation) + "\n\n"
         profile = q.get("company_profile") or {}
         if profile.get("status") == "available":
             text += "### Issuer profile observed " + cell(profile.get("observed_at")) + "\n\n"

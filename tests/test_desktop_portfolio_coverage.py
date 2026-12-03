@@ -195,6 +195,71 @@ def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path
     assert len(receipts) == 1 and receipts[0]["period_end"] == "2025-12-31"
     assert len(warnings) == 1 and "differs from the verified edition" in warnings[0]
 
+
+@pytest.mark.parametrize("fault", [None, "issuer_partial", "candidate", "transfer", "stale", "archive_gap"])
+def test_complete_bounded_empty_insider_sample_can_support_assessment(fault):
+    from desktop.issuer_disclosures import BIDV_INDEX
+
+    day, start, ticker = "2026-12-03", "2025-12-03", "BID.VN"
+    stamp = day + "T08:23:54+07:00"
+    vsdc = "https://vsdc.vn/vi/s-detail/2015"
+    filings = [
+        {**record, "status": "verified"} for record in issuer_governance.DOCS["BID"]
+    ]
+    index = {
+        "status": "observed", "asof": day, "ticker": ticker, "observed_at": stamp,
+        "source_url": BIDV_INDEX, "source_sha256": "a" * 64, "window_start": start,
+        "window_end": day, "oldest_index_publication": "2025-11-22",
+        "window_record_count": 1, "window_publications": [{"published": day}],
+        "candidate_notice_count": 0, "candidate_notices": [],
+    }
+    transfers = {
+        "status": "available", "source_url": vsdc, "published_window_start": start,
+        "observed_at": stamp, "warnings": [], "records": [],
+    }
+    insider = {
+        "ticker": ticker, "asof": day, "status": "available", "source_url": "https://cafef.vn/",
+        "first_observed_at": stamp, "retrieved_at": stamp, "retrieved_count": 1, "source_total": 1,
+        "records": [{"source_announcement_date": "2024-01-10"}], "issuer_period_reports": filings,
+        "issuer_disclosure_index": index, "vsdc_transfers": transfers,
+    }
+    if fault == "issuer_partial":
+        index["status"] = "partial"
+    elif fault == "candidate":
+        index["candidate_notice_count"] = 1
+    elif fault == "transfer":
+        transfers["records"] = [{"published": day}]
+    elif fault == "stale":
+        transfers["observed_at"] = "2026-12-02T21:00:00+07:00"
+    elif fault == "archive_gap":
+        filings.pop(0)
+    evidence = {
+        "ticker": ticker, "analysis_date": day, "prices": [{"date": "2026-12-02"}],
+        "insider_dealings": insider,
+        "share_registry": {"ticker": ticker, "status": "available", "source_url": vsdc},
+        "metrics": {
+            name: {"value": 1} for name in (
+                "close", "adv20", "rsi", "macd", "volatility20_annual", "historical_var95_1d",
+            )
+        },
+        "statements": {
+            kind: {"fields": {"a": "amount"}, "quarters": [{"publicDate": "2026-10-30", "a": 1}]}
+            for kind in ("income", "balance", "cash")
+        },
+        "news_coverage": {
+            "status": "empty_sample", "start_date": "2026-11-26", "end_date": day,
+            "pages_received": 1, "provider_last_page_reached": True,
+        },
+    }
+    coverage = vietnam.portfolio_buy_coverage(evidence)
+    assert coverage["meets_minimum"] == (fault is None)
+    assert coverage["insider_window"]["verified_empty_public_sample"] == (fault is None)
+    if fault is None:
+        assert coverage["insider_window"]["issuer_report_gaps"] == [{"start": "2026-07-01", "end": day}]
+        assert coverage["limitations"] and not coverage["missing"]
+    else:
+        assert len(coverage["missing"]) == 1 and "Nội bộ" in coverage["missing"][0]
+
 def test_bid_depreciation_requires_published_sources_and_the_matching_financial_period(tmp_path, monkeypatch):
     from desktop import depreciation_notes
 

@@ -170,3 +170,27 @@ def summary(receipt, *, full=False):
         context["candidate_notices"] = receipt.get("candidate_notices", [])[:SUMMARY_LIMIT]
         context["candidate_notice_limit"] = SUMMARY_LIMIT
     return context
+
+
+def verified_empty_notices(index, transfers, registry, ticker, start, asof):
+    """Verify a bounded empty sample from both the issuer and VSDC."""
+    rows = index.get("window_publications", [])
+    return bool(
+        index.get("status") == "observed"
+        and index.get("ticker") == registry.get("ticker") == ticker
+        and index.get("source_url") == BIDV_INDEX
+        and len(index.get("source_sha256") or "") == 64
+        and index.get("asof") == index.get("window_end") == asof
+        and index.get("window_start") == start
+        and (index.get("observed_at") or "")[:10] == asof
+        and (index.get("oldest_index_publication") or "9999") <= start
+        and 0 < len(rows) == index.get("window_record_count")
+        and index.get("candidate_notice_count") == 0
+        and index.get("candidate_notices") == []
+        and registry.get("status") == "available"
+        and transfers.get("source_url") and transfers["source_url"] == registry.get("source_url")
+        and transfers.get("status") == "available"
+        and transfers.get("published_window_start") == start
+        and (transfers.get("observed_at") or "")[:10] == asof
+        and transfers.get("warnings") == transfers.get("records") == []
+    )
