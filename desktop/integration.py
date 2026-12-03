@@ -431,14 +431,20 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 if tables := report_tables(periodic):
                     text += "\n" + tables + "\n"
         text += "\nCoverage is limited to the recorded sources; domestic shareholder-dealing coverage is aggregator-reported and distinct from exchange-confirmed results; community RSS is a bounded unverified opinion sample, and missing social coverage is not zero sentiment. NSDP macro files may lag newer press releases; read each observation period and freshness warning.\n"
-        comparison = (q.get("valuation_reconciliation") or {}).get("quote_comparison")
+        valuation = q.get("valuation_reconciliation") or {}
+        comparison = valuation.get("quote_comparison")
         if comparison:
             text += "\n### Đối chiếu giá định giá\n\n"
             text += f"Giá đóng cửa chuẩn {cell(comparison.get('canonical_date'))}: {cell(comparison.get('canonical_close'))} VND/cp. Giá hồ sơ: {cell(comparison.get('provider_price'))}; giá vốn hóa/số cổ phiếu suy ra: {cell(comparison.get('provider_implied_price'))} VND/cp.\n\n"
             text += f"Quan sát hồ sơ: {cell(comparison.get('provider_observed_at'))}. Thời điểm giá hồ sơ chưa biết; ngày quan sát không phải ngày của giá. Các phiên trước trùng mức giá: {cell(', '.join(comparison.get('matching_prior_canonical_dates', [])) or 'không ghi nhận')}. Trùng giá không chứng minh trễ/điều chỉnh và không tự mở khóa định giá.\n\n"
-            shares = (q.get("valuation_reconciliation") or {}).get(
-                "registered_share_reconciliation"
-            )
+            close = valuation.get("valuation_close") or {}
+            if close.get("status") == "last_completed_session_close":
+                text += (
+                    f"Định giá tại thời điểm phân tích {cell(close['analysis_date'])} dùng giá đóng cửa "
+                    f"phiên hoàn tất gần nhất ngày {cell(close['session_date'])}, đã đối chiếu qua "
+                    f"{cell(close['source'])}. Ngày của vốn hóa, P/E và P/B là ngày phiên đóng cửa.\n\n"
+                )
+            shares = valuation.get("registered_share_reconciliation")
             treasury = (shares or {}).get("treasury_rollforward")
             if treasury and shares.get("verified"):
                 text += (
@@ -456,8 +462,27 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"khớp công bố VSDC ngày {cell(shares.get('notice_published'))} và vốn điều lệ"
                     if historical else "khớp số lượng hồ sơ hiện tại và vốn điều lệ"
                 )
-                text += f"Cơ sở cổ phiếu được đối chiếu riêng: {cell(shares.get('registered_shares'))} cổ phiếu đăng ký tại VSDC, mệnh giá {cell(shares.get('par_value_vnd'))} VND; {basis} báo cáo kỳ {cell(shares.get('statement_period'))}. Cổ phiếu quỹ và vốn ưu đãi được báo cáo bằng 0; không có thay đổi đăng ký sau kỳ này trong hồ sơ đã kiểm tra. Vốn hóa tính bằng giá đóng cửa chuẩn × cơ sở cổ phiếu đã đối chiếu. Chưa loại trừ mua lại chưa công bố sau kỳ báo cáo. Nguồn: {cell(share_source)}.\n\n"
-        off_basis = (q.get("valuation_reconciliation") or {}).get("provider_comparison_at_reported_price")
+                dividend = shares.get("stock_dividend_bridge")
+                text += (
+                    f"Cơ sở cổ phiếu được đối chiếu riêng gồm {cell(shares.get('registered_shares'))} "
+                    f"cổ phiếu đăng ký tại VSDC, mệnh giá {cell(shares.get('par_value_vnd'))} VND, "
+                    f"{basis} báo cáo kỳ {cell(shares.get('statement_period'))}. "
+                    "Cổ phiếu quỹ và vốn ưu đãi được báo cáo bằng 0. "
+                    "Vốn hóa dùng giá đóng cửa chuẩn và cơ sở cổ phiếu đã đối chiếu. "
+                    f"Chưa loại trừ mua lại chưa công bố sau kỳ báo cáo. [Hồ sơ VSDC]({share_source})\n\n"
+                )
+                if dividend:
+                    text += (
+                        f"Số cổ phiếu đã tăng từ {dividend['statement_share_basis']:,} lên "
+                        f"{dividend['post_dividend_share_basis']:,} do cổ tức bằng cổ phiếu. "
+                    )
+                    if listing := dividend.get("exchange_listing"):
+                        text += (
+                            f"Ngày giao dịch đầu tiên của số phát hành thêm là {cell(listing['first_trading_date'])}. "
+                            f"[Thông báo HNX]({listing['url']})"
+                        )
+                    text += "\n\n"
+        off_basis = valuation.get("provider_comparison_at_reported_price")
         if off_basis:
             values = [
                 f"{label} {off_basis[key]:.4g}"
@@ -469,7 +494,7 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 "Các tỷ số này dùng để đối chiếu theo giá của nguồn. Định giá phiên phân tích dùng "
                 "P/E và P/B tính từ giá đóng cửa chuẩn.\n\n"
             )
-        archive = (q.get("valuation_reconciliation") or {}).get("provider_archive")
+        archive = valuation.get("provider_archive")
         if archive:
             text += (
                 "\nQuan sát định giá của nhà cung cấp được đọc lại từ snapshot lưu lúc "

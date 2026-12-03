@@ -34,6 +34,33 @@ ISSUER_CAPITAL_NOTICES = {
     },
 }
 
+STOCK_DIVIDEND_LISTINGS = {
+    ("PVS.VN", "2026-10-14"): {
+        "name": "HNX · Ngày giao dịch đầu tiên của cổ phiếu PVS niêm yết bổ sung",
+        "published": "2026-11-05",
+        "first_trading_date": "2026-11-16",
+        "issued_shares": 102_279_218,
+        "listed_shares": 613_699_317,
+        "url": "https://owa.hnx.vn/ftp/cims/2026/11_W1/000000017018609_Pvs_ngay_gd_1_1.pdf",
+        "sha256": "4edcfc2efecf06a8d53b89611591a668f88bbc2f65b1f9045c478bf162694712",
+    },
+}
+
+
+def stock_dividend_listing(registry, asof, cache_dir):
+    from desktop.issuer_governance import verified_document
+
+    event = registry.get("notice_registration_change") or {}
+    notice = STOCK_DIVIDEND_LISTINGS.get((registry.get("ticker"), event.get("date")))
+    if (
+        not notice or notice["published"] > asof
+        or notice["issued_shares"] != event.get("change")
+        or notice["listed_shares"] != registry.get("registered_shares")
+    ):
+        return None
+    verified_document(notice, cache_dir)
+    return {**notice, "status": "verified"}
+
 
 def _issuer_capital_change(ticker, event, asof, session):
     notice = ISSUER_CAPITAL_NOTICES.get((ticker, event["date"]))

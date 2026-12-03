@@ -67,7 +67,8 @@ def anchor_history(rows, ticker, fetch):
         "Symbol": ticker, "StartDate": day.strftime("%m/%d/%Y"),
         "EndDate": day.strftime("%m/%d/%Y"), "PageIndex": 1, "PageSize": 1,
     })
-    raw = fetch("CafeF historical price anchor", f"{_PRICE_HISTORY}?{query}")
+    url = f"{_PRICE_HISTORY}?{query}"
+    raw = fetch("CafeF historical price anchor", url)
     try:
         if raw["Success"] is not True or raw["Data"]["TotalCount"] != 1:
             raise ValueError("Expected one session")
@@ -102,6 +103,8 @@ def anchor_history(rows, ticker, fetch):
         "vietcap_adjusted_close_vnd": anchor["close"],
         "cafef_adjusted_close_vnd": adjusted,
         "scale_factor": factor,
+        "source": "CafeF",
+        "source_url": url,
         "description": (
             f"Vietcap OHLC rescaled to the CafeF actual close on {anchor['date']}. "
             "Earlier bars remain adjusted on that session's price scale. Volume is unchanged. "
@@ -129,6 +132,7 @@ def anchor_hnx_history(rows, observed):
         "vietcap_adjusted_close_vnd": anchor["close"],
         "scale_factor": factor,
         "source": "HNX",
+        "source_url": observed.get("url"),
         "description": (
             f"Vietcap OHLC anchored to the HNX published closing price on {anchor['date']}. "
             "Earlier bars remain adjusted on that session's price scale. Volume is unchanged. "

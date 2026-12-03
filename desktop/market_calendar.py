@@ -1,7 +1,8 @@
 """Published market closures and listed-equity venue changes."""
 
-from datetime import date
+from datetime import date, time, timedelta
 
+EQUITY_CLOSE_CUTOFF = time(15, 0)
 HNX_LISTED_CLOSE = date(2026, 12, 24)
 HNX_LISTED_TRANSFER = date(2026, 12, 28)
 HNX_LISTED_SOURCE = "https://vnx.vn/vi/thong-tin-tu-sgdck/VNX_QLHD/10005421"
@@ -37,3 +38,16 @@ def trading_day(day, exchange=None):
         and (day.month, day.day) not in HOLIDAYS.get(day.year, ())
         and not retired_venue(day, exchange)
     )
+
+
+def latest_completed_session(observed):
+    """Latest scheduled close at an observation in Vietnam local time."""
+    day = observed.date()
+    step = timedelta(days=1)
+    if observed.time() < EQUITY_CLOSE_CUTOFF:
+        day -= step
+    while day.year in HOLIDAYS:
+        if trading_day(day):
+            return day.isoformat()
+        day -= step
+    return None

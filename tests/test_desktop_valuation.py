@@ -46,19 +46,19 @@ def independent_fixture():
 
 def independent_calculate(
     book, raw, profile, registry, *, price_basis=None, price_date="2026-03-02",
-    asof="2026-03-02", treasury_rollforward=None,
+    asof="2026-03-02", treasury_rollforward=None, observed_hour=12,
 ):
     result = {}
 
     def add(name, value, unit, formula, source, stamp):
-        result[name] = {"value": value, "formula": formula, "source": source}
+        result[name] = {"value": value, "formula": formula, "source": source, "asof": stamp}
 
     proof = extend(
         book,
         [{"date": price_date, "close": 10}],
         raw,
         asof,
-        datetime.fromisoformat(asof + "T12:00:00").replace(tzinfo=TZ),
+        datetime.fromisoformat(asof).replace(hour=observed_hour, tzinfo=TZ),
         add,
         field,
         company_profile=profile,
@@ -84,13 +84,17 @@ def test_independent_share_basis_computes_with_canonical_price_and_retains_misma
     assert "vsdc.vn" in r["pe_ttm"]["source"]
 
 
-@pytest.mark.parametrize("fault", [None, "price", "stale_price", "carrying", "registration", "source"])
-def test_consolidated_treasury_valuation_requires_reconciled_filings_and_close(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize(("scenario", "expected"), [
+    (None, True), ("latest_prior_close", True), ("weekend", True),
+    ("price", False), ("stale_price", False), ("older_close", False), ("after_close", False),
+    ("carrying", False), ("registration", False), ("source", False),
+])
+def test_consolidated_treasury_valuation_requires_reconciled_filings_and_close(tmp_path, monkeypatch, scenario, expected):
     from desktop import treasury_disclosures
 
     book, raw, profile, registry = independent_fixture()
     count, group_count = 7_762_186_429, 7_660_116_468
-    day = "2026-12-02"
+    day = "2026-12-06" if scenario == "weekend" else "2026-12-03"
     stamp = day + "T12:00:00+07:00"
     book["income"]["quarters"].extend(
         {"yearReport": 2026, "lengthReport": q, "profit": amount}
@@ -117,23 +121,27 @@ def test_consolidated_treasury_valuation_requires_reconciled_filings_and_close(t
     raw["data"][0].update(yearReport=2026, quarter=3, numberOfSharesMktCap=count, marketCap=count * 10)
     anchor = {"date": day, "status": "anchored", "observed_close_vnd": 10}
     price_day = day
-    if fault == "price":
+    observed_hour = 16 if scenario == "after_close" else 12
+    if scenario in {"latest_prior_close", "after_close", "older_close", "weekend"}:
+        price_day = {"older_close": "2026-12-01", "weekend": "2026-12-04"}.get(scenario, "2026-12-02")
+        anchor["date"] = price_day
+    elif scenario == "price":
         anchor = None
-    elif fault == "stale_price":
+    elif scenario == "stale_price":
         price_day = "2026-12-01"
-    elif fault == "carrying":
+    elif scenario == "carrying":
         current["treasury"] -= 1_000_000
-    elif fault == "registration":
+    elif scenario == "registration":
         event["change"] -= 1
-    elif fault == "source":
+    elif scenario == "source":
         evidence = None
     result, proof = independent_calculate(
         book, raw, profile, registry, asof=day, price_date=price_day, price_basis=anchor,
-        treasury_rollforward=evidence,
+        treasury_rollforward=evidence, observed_hour=observed_hour,
     )
     assert result["registered_shares"]["value"] == result["shares_marketcap_observed"]["value"] == count
     assert proof["marketcap_price_aligned"]  # The provider match alone cannot unlock consolidated values.
-    if fault:
+    if not expected:
         assert result["market_cap_at_canonical_close"]["value"] is None
         assert result["pe_ttm"]["value"] is None and result["pb"]["value"] is None
     else:
@@ -143,6 +151,11 @@ def test_consolidated_treasury_valuation_requires_reconciled_filings_and_close(t
         assert result["pe_ttm"]["value"] == pytest.approx(group_count / 10)
         assert result["pb"]["value"] == pytest.approx(group_count / 60)
         assert result["book_value_per_common_share"]["value"] == pytest.approx(600 / group_count)
+        assert result["pe_ttm"]["asof"] == result["pb"]["asof"] == price_day
+        assert proof["valuation_close"]["session_date"] == price_day
+        assert proof["valuation_close"]["status"] == (
+            "analysis_session_close" if price_day == day else "last_completed_session_close"
+        )
 
 
 @pytest.mark.parametrize(
@@ -584,6 +597,40 @@ def test_anchored_valuation_bridges_only_confirmed_stock_dividends(reason, publi
         assert proof["registered_share_reconciliation"]["stock_dividend_bridge"]["statement_share_basis"] == 100
     else:
         assert not proof["registered_share_reconciliation"]["verified"]
+
+
+@pytest.mark.parametrize("listing_date", [None, "2026-02-27", "2026-03-02"])
+def test_latest_prior_close_uses_stock_dividend_shares_only_after_exchange_listing(listing_date):
+    book, raw, profile, registry = independent_fixture()
+    event = {"date": "2026-01-04", "change": 20, "reason": "Trả cổ tức bằng cổ phiếu"}
+    registry.update(
+        latest_registration_date=event["date"], registration_history=[event],
+        registered_shares=120, notice_registration_change=event,
+        notice_published="2026-01-05T09:00:00+07:00",
+        issuer_capital_change={
+            "effective_date": "2026-01-07", "published": "2026-01-10",
+            "before_shares": 100, "after_shares": 120, "par_value_vnd": 10,
+        },
+    )
+    profile["market"].update(numberOfSharesMktCap=120, issueShare=120, marketCap=1320)
+    if listing_date:
+        registry["stock_dividend_listing"] = {
+            "status": "verified", "published": "2026-02-26", "first_trading_date": listing_date,
+            "issued_shares": 20, "listed_shares": 120,
+        }
+    result, proof = independent_calculate(
+        book, raw, profile, registry, price_date="2026-02-27",
+        price_basis={"status": "anchored", "date": "2026-02-27", "observed_close_vnd": 10},
+    )
+    reconciled = proof["registered_share_reconciliation"]
+    if listing_date == "2026-02-27":
+        assert result["market_cap_at_canonical_close"]["value"] == 1200
+        assert result["pe_ttm"]["asof"] == "2026-02-27"
+        assert reconciled["stock_dividend_bridge"]["exchange_listing"]["first_trading_date"] == listing_date
+    else:
+        assert result["market_cap_at_canonical_close"]["value"] is None
+        assert result["pe_ttm"]["value"] is None
+        assert not reconciled["verified"]
 
 
 def test_same_day_issuer_change_allows_canonical_valuation_with_lagging_broker():

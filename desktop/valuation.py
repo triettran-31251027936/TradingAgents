@@ -12,6 +12,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from desktop.financial_metrics import number, period, ttm
+from desktop.market_calendar import latest_completed_session
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -325,7 +326,8 @@ def extend(
     preferred = (
         number(latest_balance.get(preferred_fields[0])) if len(preferred_fields) == 1 else None
     )
-    same_session_close = bool(prices and prices[-1]["date"] == asof)
+    close_date = prices[-1]["date"] if prices else None
+    same_session_close = close_date == asof
     if market and not aligned:
         reason = "Market cap / stated shares does not match the canonical completed close; do not mix price bases"
     if market and preferred != 0:
@@ -337,16 +339,34 @@ def extend(
     )
     historical = registry_proof.get("source_basis") == "dated_registration_notice"
     rolled_treasury = registry_proof.get("treasury_rollforward")
+    local_observed = observed.astimezone(TZ)
+    recent_prior_close = bool(
+        registry_proof["verified"] and not historical and close_date
+        and registry_proof["latest_registration_date"] <= close_date < asof
+        and local_observed.date().isoformat() == asof
+        and close_date == latest_completed_session(local_observed)
+    )
     anchored_close = bool(
         price_basis and price_basis.get("status") == "anchored"
-        and price_basis.get("date") == asof
+        and price_basis.get("date") == close_date
         and price_basis.get("observed_close_vnd") == close
-        and same_session_close
+        and (same_session_close or recent_prior_close)
     )
     if historical and registry_proof["verified"] and not anchored_close:
         registry_proof.update(verified=False, reason="No independently anchored close on analysis date")
-    if registry_proof.get("stock_dividend_bridge") and not same_session_close:
-        registry_proof.update(verified=False, reason="A completed close on the analysis date is required after the stock dividend")
+    dividend = registry_proof.get("stock_dividend_bridge")
+    if dividend and not same_session_close:
+        listing = (share_registry or {}).get("stock_dividend_listing") or {}
+        if (
+            anchored_close and listing.get("status") == "verified"
+            and listing["issued_shares"] == dividend["stock_dividend_shares"]
+            and listing["listed_shares"] == dividend["post_dividend_share_basis"]
+            and dividend["issuer_capital_change"]["effective_date"] <= listing["first_trading_date"] <= close_date
+            and listing["published"] <= close_date
+        ):
+            dividend["exchange_listing"] = listing
+        else:
+            registry_proof.update(verified=False, reason="No completed analysis-date close or verified last-session close after the stock dividend began trading")
     independent = bool(
         registry_proof["verified"] and close is not None and close > 0 and (not rolled_treasury or anchored_close)
     )
@@ -385,6 +405,15 @@ def extend(
         )
     if share_registry:
         proof["registered_share_reconciliation"] = registry_proof
+    if independent and anchored_close:
+        proof["valuation_close"] = {
+            "analysis_date": asof,
+            "session_date": close_date,
+            "status": "analysis_session_close" if same_session_close else "last_completed_session_close",
+            "price_vnd": close,
+            "source": price_basis.get("source"),
+            "source_url": price_basis.get("source_url"),
+        }
     proof.update(
         market_input_source="company_details" if use_profile else "statistics_financial",
         observed_at=observed.isoformat(),
@@ -458,7 +487,7 @@ def extend(
         else market_source
     )
 
-    def emit(name, value, unit, formula, *, allow=None, source=None):
+    def emit(name, value, unit, formula, *, allow=None, source=None, stamp=None):
         allowed = verified if allow is None else allow
         add(
             name,
@@ -466,7 +495,7 @@ def extend(
             unit,
             formula if allowed else formula + "; WITHHELD: " + reason,
             source or derived_source,
-            asof,
+            stamp or asof,
         )
 
     emit(
@@ -517,18 +546,21 @@ def extend(
         if independent
         else "Observed market cap, only when cap/shares matches canonical completed close and current issuer inputs or a statistics period matching published statements",
         allow=use_provider_cap or independent,
+        stamp=close_date,
     )
     emit(
         "pe_ttm",
         calculated_cap / profit if verified and profit is not None and profit > 0 else None,
         "ratio",
         "Market cap / positive reconciled parent-attributable profit TTM; not a sum of quarterly EPS",
+        stamp=close_date,
     )
     emit(
         "pb",
         calculated_cap / end_equity if verified and end_equity is not None else None,
         "ratio",
         "Market cap / positive parent-attributable equity at published TTM end; preferred capital must be explicitly zero",
+        stamp=close_date,
     )
     emit(
         "book_value_per_common_share",

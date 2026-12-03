@@ -28,6 +28,8 @@ from stockstats import wrap
 
 from tradingagents.dataflows.errors import NoMarketDataError
 
+from desktop.market_calendar import EQUITY_CLOSE_CUTOFF
+
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 CHART = "https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart"
 SYMBOL_DIRECTORY = "https://trading.vietcap.com.vn/api/price/symbols/getAll"
@@ -37,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 74
+VERSION = 75
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -150,7 +152,9 @@ def normalize_prices(raw, asof, now=None, start=None, *, reconcile=None):
     rows = []
     for t, o, h, low, c, v in zip(*(items[k] for k in ("t", "o", "h", "l", "c", "v")), strict=True):
         stamp = pd.to_datetime(int(t), unit="s", utc=True).tz_convert(TZ).strftime("%Y-%m-%d")
-        if (start is not None and stamp < start) or stamp > asof or (stamp == now.date().isoformat() and now.time() < day_time(15, 0)):
+        if (start is not None and stamp < start) or stamp > asof or (
+            stamp == now.date().isoformat() and now.time() < EQUITY_CLOSE_CUTOFF
+        ):
             continue  # a live partial daily candle is not a completed session
         nums = [_number(x) for x in (o, h, low, c, v)]
         if any(x is None for x in nums) or min(nums[:4]) <= 0 or nums[4] < 0:
@@ -772,8 +776,8 @@ def load(
             now = datetime.now(TZ)
             crossed_close = (
                 asof == now.date().isoformat()
-                and now.time() >= day_time(15, 0)
-                and datetime.fromtimestamp(path.stat().st_mtime, TZ).time() < day_time(15, 0)
+                and now.time() >= EQUITY_CLOSE_CUTOFF
+                and datetime.fromisoformat(cached["price_observed_at"]).time() < EQUITY_CLOSE_CUTOFF
             )
             if not crossed_close:
                 return cached
@@ -821,6 +825,7 @@ def load(
             return None
 
         history_start = None if prices_only else (pd.Timestamp(asof) - pd.DateOffset(years=5)).date().isoformat()
+        price_observed_at = datetime.now(TZ)
         prices = normalize_prices(
             fetch(
                 "prices",
@@ -834,6 +839,7 @@ def load(
                 True,
             ),
             asof,
+            now=price_observed_at,
             start=history_start,
             reconcile=reconcile,
         )
@@ -844,16 +850,16 @@ def load(
         instrument = next((r for r in listing if r["symbol"] == ticker), {})
         exchange = instrument.get("board") or instrument.get("exchange")
         exchange = {"HSX": "HOSE"}.get(exchange, exchange)
-        price_basis = {}
-        if not prices_only and asof < datetime.now(TZ).date().isoformat():
-            prices, price_basis = anchor_history(prices, ticker, fetch)
-            if price_basis["status"] == "unverified" and exchange == "HNX":
+
+        def anchor_completed_prices(rows):
+            scaled, basis = anchor_history(rows, ticker, fetch)
+            if basis["status"] == "unverified" and exchange == "HNX":
                 from desktop import hnx_prices
                 from desktop.technical_vietnam import anchor_hnx_history
 
                 try:
-                    observed = hnx_prices.observation(ticker, date.fromisoformat(prices[-1]["date"]))
-                    prices, price_basis = anchor_hnx_history(prices, observed)
+                    observed = hnx_prices.observation(ticker, date.fromisoformat(rows[-1]["date"]))
+                    scaled, basis = anchor_hnx_history(rows, observed)
                 except (ValueError, OSError, requests.RequestException, subprocess.SubprocessError):
                     pass
                 else:
@@ -864,6 +870,11 @@ def load(
                         "retrieved_at": datetime.now(UTC).isoformat(),
                         "sha256": observed["sha256"],
                     })
+            return scaled, basis
+
+        price_basis = {}
+        if not prices_only and asof < price_observed_at.date().isoformat():
+            prices, price_basis = anchor_completed_prices(prices)
             if price_basis["status"] == "unverified":
                 warnings.append(
                     "Historical price anchor unavailable or inconsistent; the Vietcap scale "
@@ -877,9 +888,9 @@ def load(
                 "against same-session DNSE chart data; Vietcap volume retained."
             )
             warnings.append(warning)
-            price_basis["description"] = (
-                price_basis.get("description", _SOURCE_BASIS) + " " + warning
-            )
+            if not price_basis:
+                price_basis["description"] = _SOURCE_BASIS
+            price_basis["reconciliation_note"] = warning
         news_start = (date.fromisoformat(asof) - timedelta(days=7)).isoformat()
         news, news_coverage = (
             ([], {})
@@ -917,7 +928,10 @@ def load(
             )
         )
         try:
-            benchmark = normalize_prices(benchmark_raw, asof, start=history_start) if benchmark_raw else []
+            benchmark = (
+                normalize_prices(benchmark_raw, asof, now=price_observed_at, start=history_start)
+                if benchmark_raw else []
+            )
             benchmark = analysis_history(benchmark, asof)
             if benchmark:
                 check_freshness(benchmark, "VNINDEX.VN", asof)
@@ -985,6 +999,15 @@ def load(
                 warnings.append(
                     "VSDC share registry: " + registry.get("reason", registry["status"])
                 )
+            else:
+                try:
+                    listing_notice = share_registry.stock_dividend_listing(registry, asof, cache_dir)
+                except (OSError, ValueError, requests.RequestException) as exc:
+                    warnings.append(f"Stock dividend listing: {type(exc).__name__}")
+                else:
+                    if listing_notice:
+                        registry["stock_dividend_listing"] = listing_notice
+                        sources.append(listing_notice)
         treasury_rollforward = None
         if ticker == "VIC" and not prices_only:
             from desktop import treasury_disclosures
@@ -995,8 +1018,13 @@ def load(
                 warnings.append(f"{ticker} treasury disclosures: {type(exc).__name__}")
             if treasury_rollforward:
                 sources.extend(treasury_rollforward["sources"])
-                if not price_basis and prices[-1]["date"] == asof:
-                    prices, price_basis = anchor_history(prices, ticker, fetch)
+        if not prices_only and "status" not in price_basis and (
+            treasury_rollforward or (registry or {}).get("stock_dividend_listing")
+        ):
+            prices, basis = anchor_completed_prices(prices)
+            price_basis.update(basis)
+        if "reconciliation_note" in price_basis:
+            price_basis["description"] += " " + price_basis["reconciliation_note"]
         valuation_proof = {}
         metrics, missing = compute(
             prices,
@@ -1380,8 +1408,8 @@ def load(
             cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
             metrics.update(cash_dividends.metrics(cash_dividend_evidence))
             dividend_close = price_basis
-            if not price_basis and cash_dividend_evidence["status"] == "available":
-                _, dividend_close = anchor_history(prices[-1:], ticker, fetch)
+            if "status" not in price_basis and cash_dividend_evidence["status"] == "available":
+                _, dividend_close = anchor_completed_prices(prices[-1:])
             share_proof = valuation_proof.get("registered_share_reconciliation", {})
             dividend_yield = cash_dividends.trailing_yield(
                 cash_dividend_evidence, registry, share_proof, dividend_close, quote_date=prices[-1]["date"],
@@ -1465,6 +1493,7 @@ def load(
             "company_profile": company_profile,
             "share_registry": registry,
             "valuation_observed_at": valuation_observed_at,
+            "price_observed_at": price_observed_at.isoformat(),
             "valuation_reconciliation": valuation_proof,
             "bank_reconciliation": bank_proof,
             "debt_notes": debt_notes,
