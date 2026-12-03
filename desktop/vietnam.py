@@ -37,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 73
+VERSION = 74
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1211,10 +1211,9 @@ def load(
                     "warnings": [type(exc).__name__],
                 }
             observed = None
-            first_observed = insider_dealings.get("first_observed_at") or ""
             exact_dealings = (
                 insider_dealings["status"] == "available"
-                and first_observed[:10] == asof
+                and (insider_dealings.get("retrieved_at") or "")[:10] == asof
                 and insider_dealings.get("source_total") == insider_dealings.get("retrieved_count")
             )
             if not exact_dealings and asof < datetime.now(TZ).date().isoformat():

@@ -226,6 +226,15 @@ def test_transfer_cutoff_uses_publication_and_effective_dates(tmp_path, page_fai
     assert not offline.calls
 
 
+def test_historical_replay_preserves_same_day_transfer_receipt_past_refresh_interval(tmp_path):
+    path = tmp_path / "vn-registry" / "AAA" / "2026-10-29.transfers.json"
+    receipt = {"observed_at": "2026-10-29T15:50:00+07:00", "status": "available", "records": []}
+    m.write_json(path, receipt)
+    offline = Session(failed=True)
+    assert m.load_transfers("AAA", "2026-10-29", tmp_path, now=NOW, session=offline) == receipt
+    assert not offline.calls
+
+
 @pytest.mark.parametrize(("published_day", "delta", "expected"), [
     ("01", None, "available"),
     ("02", "200", "available"),

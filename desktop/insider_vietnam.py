@@ -309,6 +309,46 @@ def page_data(raw):
     return total, rows
 
 
+def historical_snapshot(folder, target):
+    receipt = folder / (target.isoformat() + ".observation.json")
+    if receipt.is_file() and not receipt.is_symlink():
+        try:
+            data = json.loads(receipt.read_text())
+            observed = datetime.fromisoformat(data["retrieved_at"])
+            version = data["version"]
+            if (
+                observed.tzinfo is not None and observed.astimezone(TZ).date() == target
+                and re.fullmatch(r"[a-f0-9]{64}", version)
+            ):
+                path = folder / (version + ".snapshot.json")
+                if path.is_file() and not path.is_symlink():
+                    snapshot = json.loads(path.read_text())
+                    first = datetime.fromisoformat(snapshot["first_observed_at"])
+                    if snapshot["version"] == version and first <= observed:
+                        return {
+                            **snapshot, "retrieved_at": data["retrieved_at"],
+                            "page_count": data["page_count"], "page_hashes": data["page_hashes"],
+                        }
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    # Older caches record the first and last time a payload was seen. Use only
+    # observations available by the requested date when there is no daily receipt.
+    candidates = []
+    for path in folder.glob("*.snapshot.json"):
+        if path.is_symlink():
+            continue
+        record = json.loads(path.read_text())
+        first = datetime.fromisoformat(record["first_observed_at"])
+        latest = datetime.fromisoformat(record["retrieved_at"])
+        if first.astimezone(TZ).date() <= target:
+            if latest.astimezone(TZ).date() <= target:
+                candidates.append((latest, record))
+            else:
+                candidates.append((first, {**record, "retrieved_at": first.isoformat(), "page_hashes": []}))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
 def load(ticker, asof, cache_dir, *, now=None, session=None):
     name = symbol(ticker)
     now = (now or datetime.now(TZ)).astimezone(TZ)
@@ -331,26 +371,19 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
         cached = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else None
         connection_error = None
         if target < now.date():
-            candidates = []
-            for p in folder.glob("*.snapshot.json"):
-                if p.is_symlink():
-                    continue
-                record = json.loads(p.read_text())
-                if (
-                    datetime.fromisoformat(record["first_observed_at"]).astimezone(TZ).date()
-                    <= target
-                ):
-                    candidates.append(record)
-            if not candidates:
+            cached = historical_snapshot(folder, target)
+            if not cached:
                 return {
                     **base,
                     "status": "withheld",
                     "reason": "No locally observed dealing vintage by analysis date; current rows may contain later results under earlier plan announcement dates",
                 }
-            cached = max(candidates, key=lambda x: x["first_observed_at"])
         elif (
             not cached
-            or now.timestamp() - datetime.fromisoformat(cached["retrieved_at"]).timestamp() >= 3600
+            or datetime.fromisoformat(cached["retrieved_at"]).astimezone(TZ).date() != target
+            or not 0 <= (
+                now - datetime.fromisoformat(cached["retrieved_at"])
+            ).total_seconds() < 3600
         ):
             session = session or requests.Session()
             session.headers.update(
@@ -430,6 +463,11 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                 }
                 write_json(snapshot, cached)
                 write_json(path, cached)
+                if not pagination_issues:
+                    write_json(folder / (asof + ".observation.json"), {
+                        "version": version, "retrieved_at": cached["retrieved_at"],
+                        "page_count": pages, "page_hashes": hashes,
+                    })
             except (requests.RequestException, ValueError) as exc:
                 if not cached:
                     return {
@@ -441,9 +479,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
                         ],
                     }
                 connection_error = type(exc).__name__
-        observed = datetime.fromisoformat(
-            cached["first_observed_at"] if target < now.date() else cached["retrieved_at"]
-        )
+        observed = datetime.fromisoformat(cached["retrieved_at"]).astimezone(TZ)
         records, issues, future = normalize(cached["rows"], name, asof, min(now, observed))
         warnings = [*cached["pagination_issues"], *issues]
         if future:

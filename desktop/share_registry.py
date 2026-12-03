@@ -414,7 +414,10 @@ def load_transfers(ticker, asof, cache_dir, *, now=None, session=None, issuer_pa
         return {**result, "status": "withheld"}
     if path.is_file() and not path.is_symlink():
         cached = json.loads(path.read_text())
-        if 0 <= (now - datetime.fromisoformat(cached["observed_at"])).total_seconds() < 21600:
+        observed = datetime.fromisoformat(cached["observed_at"]).astimezone(TZ)
+        if target < now.date() and observed.date() == target and cached["status"] == "available":
+            return cached
+        if 0 <= (now - observed).total_seconds() < 21600:
             return cached
     session = session or requests.Session()
     try:

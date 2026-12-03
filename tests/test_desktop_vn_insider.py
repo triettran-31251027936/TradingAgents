@@ -229,6 +229,29 @@ def test_observed_vintage_can_be_replayed_without_new_download(tmp_path, monkeyp
     assert old["records"] == first["records"] and not session.calls
 
 
+def test_same_payload_keeps_each_observation_date_and_refreshes_across_midnight(tmp_path, monkeypatch):
+    monkeypatch.setattr(v.time, "sleep", lambda *_: None)
+    original = NOW.replace(hour=23, minute=45)
+    first = v.load("FPT", "2026-10-30", tmp_path, now=original, session=Session())
+    following = original + timedelta(minutes=30)
+    session = Session()
+    second = v.load("FPT", "2026-10-31", tmp_path, now=following, session=session)
+    assert session.calls and second["retrieved_at"] == following.isoformat()
+    assert second["source_sha256"] == first["source_sha256"]
+    assert second["first_observed_at"] == first["first_observed_at"]
+
+    later = following + timedelta(days=2)
+    v.load("FPT", "2026-11-02", tmp_path, now=later, session=Session())
+    offline = Session(error=True)
+    for day, expected in (("2026-10-30", first), ("2026-10-31", second)):
+        replay = v.load("FPT", day, tmp_path, now=later, session=offline)
+        assert replay["retrieved_at"] == expected["retrieved_at"]
+        assert replay["page_hashes"] == expected["page_hashes"]
+        assert replay["records"] == expected["records"]
+        assert "registration_snapshot" not in replay
+    assert not offline.calls
+
+
 def test_cache_refresh_error_retains_retrieved_time(tmp_path, monkeypatch):
     monkeypatch.setattr(v.time, "sleep", lambda *_: None)
     first = v.load("FPT.VN", "2026-10-30", tmp_path, now=NOW, session=Session())
