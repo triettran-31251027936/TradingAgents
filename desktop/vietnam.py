@@ -274,6 +274,7 @@ def portfolio_buy_coverage(bundle):
                 + ", ".join(f"{gap['start']} đến {gap['end']}" for gap in report_gaps)
             )
     return {
+        "policy_version": PORTFOLIO_COVERAGE_VERSION,
         "meets_minimum": not missing,
         "missing": missing,
         "limitations": limitations,
@@ -680,7 +681,7 @@ def compute(
     return _safe(metrics), missing
 
 
-def _read_saved_quantitative_snapshot(root, path, ticker, start, asof):
+def read_saved_quantitative_snapshot(root, path, ticker, start, asof):
     try:
         if (
             path.name.endswith("_raw.json") or path.is_symlink()
@@ -716,7 +717,7 @@ def saved_quantitative_snapshots(ticker, asof, folder, reports=None, *, start=No
         paths.extend((reports, p) for p in reports.glob(f"reports/{ticker}_*/quantitative.json"))
         paths.extend((reports, p) for p in reports.glob(f"backtest/**/{ticker}_*/quantitative.json"))
     for root, path in paths:
-        snapshot = _read_saved_quantitative_snapshot(root, path, ticker, start, asof)
+        snapshot = read_saved_quantitative_snapshot(root, path, ticker, start, asof)
         if snapshot:
             yield snapshot
 
@@ -1480,7 +1481,7 @@ def load(
         if not prices_only:
             from desktop.valuation import archive_provider_observation
 
-            previous = _read_saved_quantitative_snapshot(folder, path, bundle["ticker"], asof, asof)
+            previous = read_saved_quantitative_snapshot(folder, path, bundle["ticker"], asof, asof)
             if previous:
                 archive_provider_observation(previous, folder)
             archive_provider_observation(bundle, folder)

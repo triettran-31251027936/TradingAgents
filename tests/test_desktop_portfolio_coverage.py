@@ -197,7 +197,7 @@ def test_governance_filing_withholds_future_publication_and_changed_pdf(tmp_path
 
 
 @pytest.mark.parametrize("fault", [None, "issuer_partial", "candidate", "transfer", "stale", "archive_gap"])
-def test_complete_bounded_empty_insider_sample_can_support_assessment(fault):
+def test_complete_bounded_empty_insider_sample_can_support_assessment(fault, tmp_path, monkeypatch):
     from desktop.issuer_disclosures import BIDV_INDEX
 
     day, start, ticker = "2026-12-03", "2025-12-03", "BID.VN"
@@ -259,6 +259,37 @@ def test_complete_bounded_empty_insider_sample_can_support_assessment(fault):
         assert coverage["limitations"] and not coverage["missing"]
     else:
         assert len(coverage["missing"]) == 1 and "Nội bộ" in coverage["missing"][0]
+
+    # The previous policy rejected this sample for having zero recent notices.
+    evidence["fingerprint"] = vietnam.digest(evidence)
+    snapshot = tmp_path / "quantitative.json"
+    vietnam.write_json(snapshot, evidence)
+    report = tmp_path / "complete_report.md"
+    report.write_text("# Trading Analysis Report: BID.VN")
+    saved = {
+        "buy_coverage": {"meets_minimum": False, "insider_window": {"end": day}},
+        "quantitative": {"ticker": ticker},
+        "decision": {"execution": {"action": "Hold", "quantity": 0}},
+        "paper_proposal": {"status": "BLOCKED"},
+    }
+    sidecar = tmp_path / "integration.json"
+    vietnam.write_json(sidecar, saved)
+    original = sidecar.read_bytes(), snapshot.read_bytes(), report.read_bytes()
+    monkeypatch.setattr(bridge, "config", lambda: {"results_dir": str(tmp_path)})
+    response = bridge.dispatch("report", {"id": report.name})["integration"]
+    review = response.pop("buy_coverage_review", None)
+    assert response == saved
+    assert (sidecar.read_bytes(), snapshot.read_bytes(), report.read_bytes()) == original
+    if fault is None:
+        assert review == {"analysis_date": day, "coverage": coverage}
+        saved["buy_coverage"]["policy_version"] = vietnam.PORTFOLIO_COVERAGE_VERSION
+        assert bridge.report_coverage_review(tmp_path, saved) is None
+        del saved["buy_coverage"]["policy_version"]
+        evidence["ticker"] = "VCB.VN"
+        vietnam.write_json(snapshot, evidence)
+        assert bridge.report_coverage_review(tmp_path, saved) is None
+    else:
+        assert review is None
 
 def test_bid_depreciation_requires_published_sources_and_the_matching_financial_period(tmp_path, monkeypatch):
     from desktop import depreciation_notes

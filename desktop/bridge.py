@@ -165,6 +165,32 @@ def report_path(identifier, cfg):
     return path
 
 
+def report_coverage_review(folder, integration):
+    """Recheck an old failed data gate from its own snapshot for display only."""
+    from desktop import vietnam
+
+    previous = integration.get("buy_coverage") or {}
+    if previous.get("meets_minimum") is not False:
+        return None
+    policy = previous.get("policy_version", 1)
+    if not isinstance(policy, int) or policy >= vietnam.PORTFOLIO_COVERAGE_VERSION:
+        return None
+
+    day = (previous.get("insider_window") or {}).get("end")
+    ticker = (integration.get("quantitative") or {}).get("ticker")
+    if not day or not ticker:
+        return None
+    snapshot = vietnam.read_saved_quantitative_snapshot(
+        folder, folder / "quantitative.json", ticker, day, day,
+    )
+    if snapshot is None:
+        return None
+    coverage = vietnam.portfolio_buy_coverage(snapshot)
+    if coverage["meets_minimum"]:
+        return {"analysis_date": day, "coverage": coverage}
+    return None
+
+
 def history(cfg):
     root = Path(cfg["results_dir"])
     reports = sorted(
@@ -810,6 +836,15 @@ def dispatch(action, payload):
             if metadata.is_file() and not metadata.is_symlink()
             else {}
         )
+        integration_path = path.parent / "integration.json"
+        integration = (
+            json.loads(integration_path.read_text(encoding="utf-8"))
+            if integration_path.is_file() and not integration_path.is_symlink()
+            else {}
+        )
+        review = report_coverage_review(path.parent, integration)
+        if review:
+            integration["buy_coverage_review"] = review
         return {
             "markdown": path.read_text(encoding="utf-8"),
             "rendered": markdown(path.read_text(encoding="utf-8")),
@@ -817,10 +852,7 @@ def dispatch(action, payload):
             "sections": sections,
             "path": str(html if html.exists() else path),
             "execution": execution,
-            "integration": json.loads((path.parent / "integration.json").read_text())
-            if (path.parent / "integration.json").is_file()
-            and not (path.parent / "integration.json").is_symlink()
-            else {},
+            "integration": integration,
         }
     if action == "memory":
         from tradingagents.memory import TradingMemoryLog
