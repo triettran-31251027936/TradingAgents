@@ -11,6 +11,12 @@ VOLUME_ARTICLE = NEWS_ROOT + (
     "minh-bach-xang-dau/bao-cao-san-luong-nhap-xuat-giai-doan-21-09-2026-den-20-10-2026-1796113019-1875506339.html"
 )
 
+PRICE_COLUMNS = {
+    "product": "Mặt hàng", "sale_basis": "Loại giá", "unit": "Đơn vị",
+    "zone_1": "Vùng 1", "zone_2": "Vùng 2",
+}
+
+
 # Transcribed from each publisher image. Its SHA-256 pins the verified edition.
 EDITIONS = {
     PRICE_ARTICLE: (
@@ -22,10 +28,7 @@ EDITIONS = {
             "sha256": "3618058dfea09e44954876ce59ab82b568e8bfc78f3e6c0ba3828255d2c97579",
             "reference": "1093/PLX-QĐ-TGĐ",
             "title": "Biểu giá Petrolimex theo vùng",
-            "columns": {
-                "product": "Mặt hàng", "sale_basis": "Loại giá", "unit": "Đơn vị",
-                "zone_1": "Vùng 1", "zone_2": "Vùng 2",
-            },
+            "columns": PRICE_COLUMNS,
             "rows": (
                 ("Xăng E10 RON 95 Mức 5", "Bán lẻ", "VND/lít", 21050, 21470),
                 ("Xăng E10 RON 95 Mức 3", "Bán lẻ", "VND/lít", 19050, 19430),
@@ -126,7 +129,7 @@ def report_tables(article):
     """Render verified tables with original units and clickable source images."""
     blocks = []
     for table in article.get("operating_facts", {}).values():
-        if table.get("status") != "verified_source_image":
+        if table.get("status") not in ("verified_source_image", "published_retail_feed"):
             continue
         heading = "#### " + table["title"]
         date_info = (
@@ -136,7 +139,10 @@ def report_tables(article):
         )
         refs = "[" + table["reference"] + "](" + table["source"] + ")"
         if reference := table.get("reference_url"):
-            refs += f" · [Văn bản điều hành]({reference})"
+            label = table.get("reference_label", "Văn bản điều hành")
+            refs += f" · [{label}]({reference})"
+        if corroboration := table.get("retail_corroboration"):
+            refs += f" · [Đối chiếu bảng bán lẻ]({corroboration['source']})"
         columns = table["columns"]
         rows = ["| " + " | ".join(columns.values()) + " |", "|" + "---|" * len(columns)]
         for row in table["rows"]:

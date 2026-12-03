@@ -261,6 +261,13 @@ def collect(session, start, cutoff, limit):
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             warnings.append("Petrolimex article: " + reason)
     records.sort(key=lambda row: row["published"], reverse=True)
+    try:
+        retail_source = collect_retail(session, records, cutoff)
+        if retail_source:
+            sources.append(retail_source)
+    except (requests.RequestException, ValueError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        table_warnings.append("Bảng giá bán lẻ Petrolimex: " + reason)
     return records, {
         "label": "Petrolimex",
         "pages_received": pages_received,
@@ -270,6 +277,22 @@ def collect(session, start, cutoff, limit):
         "warnings": warnings,
         "table_warnings": table_warnings,
     }
+
+
+def collect_retail(session, records, cutoff):
+    from desktop import petrolimex_retail
+
+    for article in records:
+        effective = petrolimex_retail.effective_at(article)
+        if effective is None or effective > cutoff:
+            continue
+        table, receipt = petrolimex_retail.load(
+            article, effective, cutoff,
+            lambda url: read_source(session, url, petrolimex_retail.SOURCE_NAME),
+        )
+        petrolimex_retail.add_to_notice(article, table)
+        return receipt
+    return None
 
 
 def combine(aggregated, coverage, disclosed, receipt):
