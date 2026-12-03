@@ -390,6 +390,21 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"Lợi suất cổ tức tiền mặt 365 ngày là **{value}**, tính theo quyền công bố "
                     f"đến {cell(cash_yield['asof'])} và giá đóng cửa phiên {cell(cash_yield['price_date'])}.\n\n"
                 )
+                if cash_yield["value"] == 0 and dividends["status"] == "empty_sample":
+                    text += (
+                        "Trong mẫu đã rà hết các trang của [danh mục VSDC]"
+                        f"({cell(dividends['source_url'])}), không có thông báo chốt quyền cổ tức tiền mặt trong kỳ. "
+                        "Con số 0% chỉ áp dụng cho mẫu công bố này.\n\n"
+                    )
+            historical = dividends.get("latest_historical_cash") or {}
+            if historical.get("status") == "verified":
+                amount = format(historical["cash_vnd_per_eligible_share"], ",").replace(",", ".")
+                text += (
+                    f"Thông báo tiền mặt gần nhất tìm được ngoài kỳ 365 ngày ghi nhận **{amount} VND/cp** "
+                    f"theo cơ sở cổ phiếu tại ngày chốt quyền {cell(historical['record_date'])}, "
+                    f"lịch thanh toán {cell(historical['scheduled_payment_date'])}. "
+                    f"[Công bố VSDC]({cell(historical['url'])}).\n\n"
+                )
             for row in dividends["records"]:
                 text += (
                     f"- {cell(row['record_date'])} · {row['cash_vnd_per_eligible_share']:,} VND/cp "

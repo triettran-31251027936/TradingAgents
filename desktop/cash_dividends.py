@@ -93,7 +93,9 @@ def parse_notice(raw, ticker, isin, record_date, cutoff, *, stock=False):
                 r"làm tròn xuống đến hàng đơn vị.{0,125}phần lẻ.{0,125}hủy bỏ", body, re.I,
             )),
         }
-    payment = re.findall(r"Ngày thanh toán:\s*(\d{2}/\d{2}/\d{4})", body)
+    payment = re.findall(r"Ngày thanh toán:\s*(\d{1,2}/\d{1,2}/\d{4})", body)
+    if not payment and not stock_title(title, ticker):
+        payment = re.findall(r"Thời gian thực hiện:\s*(\d{1,2}/\d{1,2}/\d{4})", body)
     amounts = re.findall(r"\b0?1 cổ phiếu (?:được nhận|nhận được)\s+([\d.]+)\s+đồng\b", body, re.I)
     if len(payment) != 1 or len(amounts) != 1:
         raise ValueError("Missing or ambiguous cash entitlement fields")
@@ -129,15 +131,22 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
     target = date.fromisoformat(asof)
     start = target - timedelta(days=365)
     cutoff = min(now, datetime.combine(target, time.max, TZ))
-    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v7.json")
+    path = Path(cache_dir) / "vn-registry" / ticker / (asof + ".cash-dividends-v8.json")
     result = {"status": "unavailable", "asof": asof, "scope": SCOPE, "records": [],
               "warnings": [], "record_window_start": start.isoformat(), "observed_at": now.isoformat()}
     if target > now.date():
         return {**result, "status": "withheld"}
     if path.is_file() and not path.is_symlink():
-        cached = json.loads(path.read_text())
-        if 0 <= (now - datetime.fromisoformat(cached["observed_at"])).total_seconds() < 21600:
-            return cached
+        try:
+            cached = json.loads(path.read_text())
+            observed = datetime.fromisoformat(cached["observed_at"]).astimezone(TZ)
+            if cached["asof"] == asof and observed <= now and (
+                observed.date() == target < now.date() and observed_empty_sample(cached)
+                or now - observed < timedelta(hours=6)
+            ):
+                return cached
+        except (OSError, TypeError, KeyError, ValueError):
+            pass
     session = session or requests.Session()
     try:
         issuer_url, raw = (issuer_page or fetch_registry)(ticker, session)
@@ -150,16 +159,23 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
         token = page.select_one('meta[name="__VPToken"]')
         headers = {"__VPToken": token["content"]} if token else {}
         candidates = {}
+        historical_candidates = {}
         stock_candidates = {}
         upcoming_candidates = {}
         listing_warnings = []
         seen_pages = set()
+        listing_hash = hashlib.sha256()
         rows_reviewed = 0
+        oldest_record_date = None
+        listing_complete = False
         for index in range(1, MAX_PAGES + 1):
             table = listing.select_one("table")
             if table is None:
                 raise ValueError("Missing VSDC corporate-rights table")
             entries = [row.find_all("td", recursive=False) for row in table.select("tbody tr")]
+            if not entries and index > 1:
+                listing_warnings.append("VSDC corporate-rights pagination returned an empty continuation")
+                break
             page_key = tuple(tuple(text(cell) for cell in cells[1:]) for cells in entries)
             if page_key in seen_pages:
                 listing_warnings.append("VSDC corporate-rights pagination repeated a page")
@@ -170,18 +186,23 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
                 if len(cells) != 3:
                     raise ValueError("Invalid VSDC corporate-rights row")
                 day = datetime.strptime(text(cells[1]), "%d/%m/%Y").date()
+                oldest_record_date = min(oldest_record_date, day) if oldest_record_date else day
                 link = cells[2].select_one("a[href]")
                 title = text(link)
+                if not title.startswith(ticker + ":"):
+                    raise ValueError("VSDC corporate-rights row lacks the requested ticker")
+                href = link["href"]
+                listing_hash.update(json.dumps([day.isoformat(), title, href]).encode() + b"\n")
                 cash, stock = cash_title(title, ticker), stock_title(title, ticker)
                 buckets = (
                     (candidates, cash and start < day <= target),
+                    (historical_candidates, cash and day <= start),
                     (stock_candidates, stock and start < day <= target),
                     (upcoming_candidates, stock and day > target),
                 )
                 for bucket, matches in buckets:
                     if not matches:
                         continue
-                    href = link["href"]
                     if not re.fullmatch(r"/(?:vi/)?ad1?/[1-9]\d{0,8}", href):
                         raise ValueError("Invalid VSDC dividend notice link")
                     url = ROOT + href
@@ -189,6 +210,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
                         raise ValueError("Conflicting VSDC dividend record dates")
                     bucket[url] = day
             if not listing.select_one("#next"):
+                listing_complete = True
                 break
             if index == MAX_PAGES:
                 listing_warnings.append("VSDC corporate-rights page limit reached")
@@ -205,6 +227,13 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
             listing = BeautifulSoup(fragment, "html.parser")
         result["listing_pages_reviewed"] = len(seen_pages)
         result["listing_rows_reviewed"] = rows_reviewed
+        result["listing_coverage"] = {
+            "terminal_page_reached": listing_complete,
+            "oldest_record_date": oldest_record_date.isoformat() if oldest_record_date else None,
+            "cash_candidates_in_window": len(candidates),
+            "listing_sha256": listing_hash.hexdigest(),
+            "scope": "Public VSDC corporate-rights listing reviewed by record date; it may omit notices or later revisions.",
+        }
         result["warnings"].extend(listing_warnings)
         if len(candidates) > MAX_NOTICES:
             result["warnings"].append("VSDC cash-dividend notice limit reached")
@@ -254,6 +283,20 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
         )
         result["upcoming_stock_rights"] = upcoming
         result["status"] = "partial" if result["warnings"] else "available" if result["records"] else "empty_sample"
+        if observed_empty_sample(result) and historical_candidates:
+            latest_day = max(historical_candidates.values())
+            links = [url for url, day in historical_candidates.items() if day == latest_day]
+            history = {"status": "unverified", "record_date": latest_day.isoformat(), "urls": links}
+            if len(links) == 1:
+                url, = links
+                try:
+                    raw = response_text(session.get(url, timeout=(8, 20)))
+                    notice = parse_notice(raw, ticker, identity["isin"], latest_day, cutoff)
+                    if notice:
+                        history = {"status": "verified", **notice, "url": url}
+                except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                    history["reason"] = "Historical cash notice withheld: " + type(exc).__name__
+            result["latest_historical_cash"] = history
         write_json(path, result)
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
@@ -261,19 +304,45 @@ def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
     return result
 
 
+def observed_empty_sample(data):
+    """Qualify an empty observation only for the observed record-date window."""
+    coverage = data.get("listing_coverage", {})
+    oldest = coverage.get("oldest_record_date")
+    start = data.get("record_window_start")
+    return bool(
+        data.get("status") == "empty_sample" and data.get("records") == []
+        and data.get("warnings") == [] and data.get("source_url")
+        and (data.get("observed_at") or "")[:10] == data.get("asof")
+        and coverage.get("terminal_page_reached") is True
+        and oldest and start and oldest <= start
+        and coverage.get("cash_candidates_in_window") == 0
+    )
+
+
 def metrics(data):
     rows = data["records"]
     day = max((row["record_date"] for row in rows), default=None)
     latest = [row for row in rows if row["record_date"] == day]
     row = latest[0] if len(latest) == 1 and data["status"] == "available" else None
+    empty = observed_empty_sample(data)
+    historical = data.get("latest_historical_cash") or {}
+    formula = "Latest uniquely identified VSDC cash entitlement per share at its record date, before tax."
+    status = "available" if row else "missing"
+    if not row and empty:
+        if historical.get("status") == "verified":
+            row, day, status = historical, historical["record_date"], "available"
+            formula += " Historical amount on the original share basis; outside the trailing 365-day window."
+        elif not historical:
+            status = "not_applicable"
+            formula += " No matching cash-entitlement notice in the reviewed VSDC listing."
     return {
         "latest_cash_dividend_per_eligible_share": {
             "value": row["cash_vnd_per_eligible_share"] if row else None,
             "unit": "VND/share",
-            "formula": "Latest uniquely identified VSDC cash entitlement per share at its record date, before tax.",
+            "formula": formula,
             "source": row["url"] if row else data.get("source_url", ROOT),
             "asof": day or data["asof"],
-            "status": "available" if row else "missing",
+            "status": status,
         }
     }
 
@@ -331,13 +400,14 @@ def trailing_yield(data, registry, share_proof, close_basis, *, quote_date=None)
     asof = data["asof"]
     price_day = quote_date or asof
     rows = data["records"]
+    empty = observed_empty_sample(data)
     record_dates = [row["record_date"] for row in rows]
     rights = data.get("stock_rights", {})
     reason = None
     total = None
     factor = None
     close = close_basis.get("observed_close_vnd")
-    if data["status"] != "available" or not rows:
+    if not empty and (data["status"] != "available" or not rows):
         reason = "No complete parsed VSDC cash-entitlement sample"
     elif len(set(record_dates)) != len(record_dates):
         reason = "Multiple notices share a record date; potential amendments or overlapping rights"
@@ -362,6 +432,8 @@ def trailing_yield(data, registry, share_proof, close_basis, *, quote_date=None)
         or any(price_day < row["record_date"] <= asof for row in rights.get("records", ()))
     ):
         reason = "A shareholder record date falls after the latest completed close"
+    elif empty:
+        total = 0
     else:
         try:
             total, factor = rebase_entitlements(rows, registry, rights, asof)
@@ -378,6 +450,8 @@ def trailing_yield(data, registry, share_proof, close_basis, *, quote_date=None)
             f" Pre-event entitlements multiplied by the registered pre/post share factor {factor:.10g}; "
             f"rebased cash total {total:.10g} VND/share. Aggregate basis; holder-specific rounding can differ."
         )
+    if empty:
+        formula += " Zero in the fully paged, same-day VSDC sample; older cash and stock rights are excluded."
     if total is not None:
         formula += f" Cash-entitlement window ends {asof}. The independently anchored close is from {price_day}."
     return {

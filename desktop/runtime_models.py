@@ -378,6 +378,13 @@ class Runtime:
                     "provider share counts distinct. Do not call the adjusted count free float.\n"
                 )
             dividends = self.quant.get("cash_dividends") or {}
+            if dividends:
+                text += (
+                    "\nCASH DIVIDENDS: A zero cash_dividend_yield_365d reflects an empty qualifying "
+                    "365-day record-date sample in the reviewed VSDC listing. Do not infer absence of "
+                    "distributions outside that source and window. latest_historical_cash is a dated "
+                    "entitlement on the original share basis. Do not include it or stock distributions in trailing cash yield.\n"
+                )
             if any(dividends.get(key, {}).get("records") for key in ("stock_rights", "upcoming_stock_rights")):
                 text += (
                     "\nSTOCK DISTRIBUTIONS: VSDC notices describe announced rights with completed and future record dates. "

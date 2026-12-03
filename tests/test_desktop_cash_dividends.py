@@ -189,6 +189,59 @@ def test_ordinary_bonus_issue_is_retained_without_cash_dividends(tmp_path, monke
     assert cash_dividends.trailing_yield(data, {}, {}, {})["value"] is None
 
 
+def test_cash_archive_keeps_last_dated_amount_separate_from_verified_empty_window(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from desktop import cash_dividends
+
+    ticker, source, day = "VIC", "https://vsdc.vn/vi/s-detail/535", "2026-12-03"
+    title = "VIC:Trả cổ tức năm 2013 bằng tiền"
+    body = f"""
+    <div id="divlistArticlesTCPH_THQ"><table><tbody>
+      <tr><td>1</td><td>08/08/2014</td><td><a href="/ad/21924">{title}</a></td></tr>
+    </tbody></table></div>
+    """
+    notice = f"""
+    <h3 class="title-category">{title}</h3>
+    <div class="time-newstcph">Cập nhật ngày 28/07/2014 - 00:00:00</div>
+    <div class="content-category">
+    Mã chứng khoán: VIC Mã ISIN: VN000000VIC9 Ngày đăng ký cuối cùng: 08/08/2014
+    Tỷ lệ thực hiện: 21,49%/cổ phiếu (01 cổ phiếu được nhận 2.149 đồng)
+    Thời gian thực hiện: 20/8/2014
+    </div>
+    """
+    monkeypatch.setattr(cash_dividends, "parse", lambda *_: {"isin": "VN000000VIC9"})
+
+    def get(url, **kwargs):
+        assert url == "https://vsdc.vn/ad/21924"
+        return SimpleNamespace(url=url, content=notice.encode(), text=notice, raise_for_status=lambda: None)
+
+    data = cash_dividends.load(
+        ticker, day, tmp_path, now=datetime(2026, 12, 3, 16, tzinfo=TZ),
+        session=SimpleNamespace(get=get), issuer_page=lambda *_: (source, body),
+    )
+    assert cash_dividends.observed_empty_sample(data)
+    assert data["records"] == []
+    history = data["latest_historical_cash"]
+    assert history["status"] == "verified" and history["scheduled_payment_date"] == "2014-08-20"
+    metric = cash_dividends.metrics(data)["latest_cash_dividend_per_eligible_share"]
+    assert metric["value"] == 2149 and metric["asof"] == "2014-08-08"
+    registry, shares = {"registration_history": [{"date": "2025-12-08"}]}, {"verified": True}
+    close = {"status": "anchored", "date": day, "observed_close_vnd": 236000}
+    assert cash_dividends.trailing_yield(data, registry, shares, close)["value"] == 0
+    for invalid in (
+        {**data, "warnings": ["Partial listing"]},
+        {**data, "observed_at": "2026-12-04T12:00:00+07:00"},
+        {**data, "listing_coverage": {**data["listing_coverage"], "terminal_page_reached": False}},
+        {**data, "listing_coverage": {**data["listing_coverage"], "cash_candidates_in_window": 1}},
+    ):
+        assert cash_dividends.trailing_yield(invalid, registry, shares, close)["value"] is None
+    assert cash_dividends.trailing_yield(data, registry, shares, {**close, "status": "unverified"})["value"] is None
+    assert cash_dividends.load(
+        ticker, day, tmp_path, now=datetime(2026, 12, 10, 16, tzinfo=TZ), session=object(),
+    ) == data
+
+
 @pytest.mark.parametrize("repeat_last", [False, True])
 def test_rights_history_scans_past_five_pages_and_detects_a_repeat(tmp_path, monkeypatch, repeat_last):
     from types import SimpleNamespace

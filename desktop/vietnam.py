@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 79
+VERSION = 80
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1443,7 +1443,8 @@ def load(
             cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
             metrics.update(cash_dividends.metrics(cash_dividend_evidence))
             dividend_close = price_basis
-            if "status" not in price_basis and cash_dividend_evidence["status"] == "available":
+            observed_empty = cash_dividends.observed_empty_sample(cash_dividend_evidence)
+            if "status" not in price_basis and (cash_dividend_evidence["status"] == "available" or observed_empty):
                 _, dividend_close = anchor_completed_prices(prices[-1:])
             share_proof = valuation_proof.get("registered_share_reconciliation", {})
             dividend_yield = cash_dividends.trailing_yield(
@@ -1461,6 +1462,24 @@ def load(
             }
             missing = missing_metrics(metrics)
             warnings.extend(cash_dividend_evidence["warnings"])
+            if observed_empty:
+                sources.append({
+                    "name": "Danh mục quyền VSDC · không có thông báo cổ tức tiền mặt trong kỳ rà soát",
+                    "url": cash_dividend_evidence["source_url"],
+                    "retrieved_at": cash_dividend_evidence["observed_at"],
+                    "sha256": cash_dividend_evidence["listing_coverage"]["listing_sha256"],
+                    "status": "observed_empty_sample",
+                })
+            historical = cash_dividend_evidence.get("latest_historical_cash") or {}
+            if historical.get("status") == "verified":
+                sources.append({
+                    "name": "Công bố cổ tức tiền mặt ngoài kỳ 365 ngày · VSDC",
+                    "url": historical["url"],
+                    "published": historical["published"],
+                    "retrieved_at": cash_dividend_evidence["observed_at"],
+                    "sha256": historical["sha256"],
+                    "status": "available",
+                })
             sources.extend(
                 {
                     "name": "Công bố cổ tức tiền mặt · VSDC",
