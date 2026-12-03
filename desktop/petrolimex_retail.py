@@ -26,6 +26,7 @@ PRODUCT_NAMES = {
     "Xăng E10 RON 95-V": "Xăng E10 RON 95 Mức 5",
     "Xăng E10 RON 95-III": "Xăng E10 RON 95 Mức 3",
     "Xăng E5 RON 92-II": "Xăng E5 RON 92 Mức 2",
+    "Xăng E10 RON 92-II": "Xăng E10 RON 92 Mức 2",
     "DO 0,001S-V": "Điêzen 0,001S Mức 5",
     "DO 0,05S-II": "Điêzen 0,05S Mức 2",
     "Dầu hỏa 2-K": "Dầu hỏa 2 - K",
@@ -132,7 +133,17 @@ def add_to_notice(article, table):
                 for row in rows if row["sale_basis"] == "Bán lẻ"
             }
 
-        if prices(original["rows"]) != prices(table["rows"]):
+        notice_prices, feed_prices = prices(original["rows"]), prices(table["rows"])
+        if notice_prices != feed_prices:
+            original["retail_source_conflict"] = {
+                **{key: table[key] for key in ("source", "source_sha256", "source_updated_at", "source_retrieved_at")},
+                "notice_only_products": sorted(notice_prices.keys() - feed_prices.keys()),
+                "feed_only_products": sorted(feed_prices.keys() - notice_prices.keys()),
+                "products_with_different_prices": sorted(
+                    product for product in notice_prices.keys() & feed_prices.keys()
+                    if notice_prices[product] != feed_prices[product]
+                ),
+            }
             raise ValueError("Bảng giá JSON lệch ảnh thông cáo cùng kỳ")
         original["retail_corroboration"] = {
             key: table[key] for key in ("source", "source_sha256", "source_updated_at", "source_retrieved_at")

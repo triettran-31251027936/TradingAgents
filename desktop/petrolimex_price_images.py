@@ -17,12 +17,14 @@ PRODUCTS = (
     (r"x[a&]ng e10 ron 95 m[a-z]+ 5", "Xăng E10 RON 95 Mức 5"),
     (r"x[a&]ng e10 ron 95 m[a-z]+ 3", "Xăng E10 RON 95 Mức 3"),
     (r"x[a&]ng e[5s] ron 92 m[a-z]+ 2", "Xăng E5 RON 92 Mức 2"),
+    (r"x[a&]ng e10 ron 92 m[a-z]+ 2", "Xăng E10 RON 92 Mức 2"),
     (r"diezen 0,001s m[a-z]+ 5", "Điêzen 0,001S Mức 5"),
     (r"diezen 0,05s m[a-z]+ 2", "Điêzen 0,05S Mức 2"),
     (r"dau h[oe]a 2\s*-\s*k", "Dầu hỏa 2 - K"),
     (r"dau mazut 3,5s", "Dầu Mazut 3,5S"),
     (r"dau mazut 180 0,5s", "Dầu Mazut 180 0,5S"),
 )
+RON_92 = {"Xăng E5 RON 92 Mức 2", "Xăng E10 RON 92 Mức 2"}
 WHOLESALE_NOTE = re.compile(r"dau mazut ghi tren la gi[aed] ban bu[oaed]n", re.I)
 
 
@@ -62,7 +64,7 @@ def price_rows(gray, words, engine, grid_lines):
             raise ValueError(f"Mặt hàng chưa xác minh được trong biểu giá: {product}")
         wholesale = expected.startswith("Dầu Mazut")
         unit = ascii_label(in_box(words, x[1], top, x[2], bottom))
-        expected_unit = r"d[eo]ng/kg" if wholesale else r"d[eo]ng(?:/|i)lit"
+        expected_unit = r"d(?:o|e|6|eo)ng/kg" if wholesale else r"d(?:o|e|6|eo)ng(?:/|i)lit"
         if not re.fullmatch(expected_unit, unit):
             raise ValueError(f"Đơn vị giá chưa xác minh: {expected}")
         region = [
@@ -80,16 +82,17 @@ def price_rows(gray, words, engine, grid_lines):
             expected, "Bán buôn" if wholesale else "Bán lẻ",
             "VND/kg" if wholesale else "VND/lít", zone_1, zone_2,
         ), strict=True)))
-    if {row["product"] for row in rows} != {name for _, name in PRODUCTS}:
+    seen = {row["product"] for row in rows}
+    if len(seen & RON_92) != 1 or seen - RON_92 != {name for _, name in PRODUCTS} - RON_92:
         raise ValueError("Biểu giá OCR bị lặp hoặc thiếu mặt hàng")
     return rows
 
 
-def observe(raw, article, image_url, receipt, cutoff):
+def observe(raw, article, image_url, receipt, cutoff, *, decoded=None):
     effective = effective_at(article)
     if effective is None or effective > cutoff:
         raise ValueError("Chưa xác minh kỳ điều chỉnh giá trong thông cáo Petrolimex")
-    gray, words, engine = decode_image(raw, minimum_size=(350, 150))
+    gray, words, engine = decoded if decoded is not None else decode_image(raw, minimum_size=(350, 150))
     rows = price_rows(gray, words, engine, grid(gray))
     return {
         "status": STATUS,

@@ -148,6 +148,15 @@ def report_tables(article):
             refs += f" · [{label}]({reference})"
         if corroboration := table.get("retail_corroboration"):
             refs += f" · [Đối chiếu bảng bán lẻ]({corroboration['source']})"
+        if conflict := table.get("retail_source_conflict"):
+            refs += f" · [Bảng JSON có chênh lệch]({conflict['source']})"
+            for key, label in (
+                ("notice_only_products", "Chỉ có trong ảnh thông cáo"),
+                ("feed_only_products", "Chỉ có trong bảng JSON"),
+                ("products_with_different_prices", "Khác giá giữa hai nguồn"),
+            ):
+                if values := conflict[key]:
+                    date_info += f" {label} gồm {', '.join(values)}."
         if regulator := table.get("regulator_corroboration"):
             refs += f" · [Đối chiếu Bộ Công Thương]({regulator['source']})"
             if prior := regulator.get("reference_url"):

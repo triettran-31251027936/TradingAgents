@@ -12,7 +12,7 @@ TITLE = "Ước tồn Quỹ BOG tại Petrolimex ngày 26.11.2026"
 CANDIDATE = ("2026-11-26", URL, TITLE)
 CYCLE = """
 <p>Ước quỹ BOG chu kỳ từ 19/11/2026 đến trước thời điểm điều chỉnh giá ngày 26/11/2026 cụ thể:</p>
-<p>a. Ước trích: 27 tỷ đồng</p>
+<p>a. Ước trích : 27 tỷ đồng</p>
 <p>b. Ước chi từ nguồn tạm ứng ngân sách: 0 tỷ đồng</p>
 <p>c. Ước tồn Quỹ BOG tại tài khoản tạm ứng từ ngân sách: 242 tỷ đồng</p>
 <p>d. Ước tồn quỹ BOG: 1.075 tỷ đồng</p>

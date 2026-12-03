@@ -27,6 +27,10 @@ BOG_LABELS = {
     "Ước tồn Quỹ BOG tại tài khoản tạm ứng từ ngân sách": "budget_advance_balance",
     "Ước tồn quỹ BOG": "fund_balance",
 }
+FUEL_NOTICE_REFERENCE = re.compile(
+    r"Theo văn bản số (\d+/BCT-TTTN) ngày (\d{1,2}\.\d{1,2}\.\d{4}) của Bộ Công Thương",
+    re.I,
+)
 
 
 def text(node):
@@ -98,7 +102,7 @@ def bog_facts(heading, body, published, url):
             int(match[1].replace(".", ""))
             for entry in body.select("p")
             if (match := re.fullmatch(
-                rf"[a-d]\.\s*{re.escape(label)}:\s*(\d{{1,3}}(?:\.\d{{3}})*)\s*tỷ đồng",
+                rf"[a-d]\.\s*{re.escape(label)}\s*:\s*(\d{{1,3}}(?:\.\d{{3}})*)\s*tỷ đồng",
                 text(entry), re.I,
             ))
         }
@@ -192,6 +196,13 @@ def article(page, candidate, channel, cutoff, receipt):
         ]
         if attachments:
             row["table_images"] = attachments
+    if "điều chỉnh giá xăng dầu" in heading.casefold():
+        references = {
+            ref for ref, day in FUEL_NOTICE_REFERENCE.findall(text(body))
+            if tuple(map(int, day.split("."))) == (published.day, published.month, published.year)
+        }
+        if len(references) == 1:
+            row["regulation_reference"], = references
     facts = (
         bog_facts(heading, body, row["published"], url)
         if channel == "minh-bach-xang-dau"
@@ -203,7 +214,8 @@ def article(page, candidate, channel, cutoff, receipt):
 
 
 def inspect_article(session, candidate, channel, cutoff):
-    from desktop import petrolimex_price_images, petrolimex_retail, petrolimex_tables, petrolimex_volume
+    from desktop import petrolimex_price_images, petrolimex_rate_images, petrolimex_retail, petrolimex_tables, petrolimex_volume
+    from desktop.image_table_ocr import decode_image
 
     page, receipt = read(session, candidate[1])
     sources = [receipt]
@@ -224,21 +236,37 @@ def inspect_article(session, candidate, channel, cutoff):
         except (requests.RequestException, ValueError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             issues.append("Bảng nhập–xuất Petrolimex: " + reason)
-    if petrolimex_price_images.KEY not in facts and petrolimex_retail.NOTICE.fullmatch(record["headline"]):
+    if petrolimex_retail.NOTICE.fullmatch(record["headline"]):
+        readers = {
+            petrolimex_price_images.KEY: petrolimex_price_images.observe,
+            petrolimex_rate_images.TABLE_KEY: petrolimex_rate_images.observe,
+        }
         for image in images[:2]:
+            missing = readers.keys() - facts.keys()
+            if not missing or any(fact["source"] == image for fact in facts.values()):
+                continue
             try:
-                raw, attachment = read_source(session, image, "Petrolimex OCR price image")
-                table = petrolimex_price_images.observe(raw, record, image, attachment, cutoff)
+                raw, attachment = read_source(session, image, "Petrolimex OCR fuel adjustment image")
+                decoded = decode_image(raw, minimum_size=(350, 150))
             except (requests.RequestException, ValueError) as exc:
                 reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+                issues.append("Ảnh điều chỉnh Petrolimex: " + reason)
+                continue
+            errors = []
+            for key, reader in readers.items():
+                if key not in missing:
+                    continue
+                try:
+                    facts[key] = reader(raw, record, image, attachment, cutoff, decoded=decoded)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                else:
+                    sources.append(attachment)
+                    break
             else:
-                facts[petrolimex_price_images.KEY] = table
-                sources.append(attachment)
-                if len(images) == 1:
-                    issues = [i for i in issues if i != "Petrolimex: có ảnh bảng chưa được đối chiếu số liệu"]
-                break
-        else:
-            issues.append("Ảnh biểu giá Petrolimex: " + reason)
+                issues.extend("Ảnh điều chỉnh Petrolimex: " + error for error in errors)
+        if set(images) <= {fact["source"] for fact in facts.values()}:
+            issues = [i for i in issues if i != "Petrolimex: có ảnh bảng chưa được đối chiếu số liệu"]
     record["table_coverage"] = {
         "images_linked": len(images),
         "tables_verified": len(facts),
@@ -348,8 +376,8 @@ def collect_price_sources(session, records, cutoff):
             article, effective, cutoff,
             lambda url: read_source(session, url, petrolimex_retail.SOURCE_NAME),
         )
-        petrolimex_retail.add_to_notice(article, table)
         sources.append(receipt)
+        petrolimex_retail.add_to_notice(article, table)
     except (requests.RequestException, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         warnings.append("Bảng giá bán lẻ Petrolimex: " + reason)

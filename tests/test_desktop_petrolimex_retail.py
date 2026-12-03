@@ -73,6 +73,15 @@ def test_fuel_retail_corroborates_verified_price_without_duplicate_or_wholesale_
     with pytest.raises(ValueError, match="lệch ảnh"):
         retail.add_to_notice(article, published)
     assert original["rows"][0]["zone_1"] == 21050
+    assert original["retail_source_conflict"]["products_with_different_prices"] == ["Xăng E10 RON 95 Mức 5"]
+
+    source_ron_92 = table["rows"][0] | {"product": "Xăng E5 RON 92 Mức 2"}
+    original["rows"][0]["product"] = "Xăng E10 RON 92 Mức 2"
+    with pytest.raises(ValueError, match="lệch ảnh"):
+        retail.add_to_notice(article, {**table, "rows": [source_ron_92]})
+    assert original["rows"][0]["product"] == "Xăng E10 RON 92 Mức 2"
+    assert original["retail_source_conflict"]["notice_only_products"] == ["Xăng E10 RON 92 Mức 2"]
+    assert original["retail_source_conflict"]["feed_only_products"] == ["Xăng E5 RON 92 Mức 2"]
 
 
 @pytest.mark.parametrize("failure", ["pagination", "future_edit", "foreign_catalog", "unknown_product"])

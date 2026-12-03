@@ -30,13 +30,16 @@ def layout():
     return gray, words, (x, y)
 
 
-def test_price_rows_preserve_fuel_grade_region_and_wholesale_unit(monkeypatch):
+@pytest.mark.parametrize("ron_92", ["E5", "E10"])
+def test_price_rows_preserve_fuel_grade_region_and_wholesale_unit(monkeypatch, ron_92):
     gray, words, lines = layout()
+    words = [(*word[:4], word[4].replace("E5 RON 92", ron_92 + " RON 92")) for word in words]
     prices = iter((21050, 21470, 19050, 19430, 18390, 18750, 27060, 27600,
                    24960, 25450, 24290, 24770, 17570, 17920, 23570, 24040))
     monkeypatch.setattr(price, "read_cell", lambda *_: next(prices))
     rows = price.price_rows(gray, words, "test", lines)
     assert len(rows) == 8 and all(r["sale_basis"] == "Bán lẻ" for r in rows[:6])
+    assert rows[2]["product"] == f"Xăng {ron_92} RON 92 Mức 2"
     assert rows[-2:] == [
         {"product": "Dầu Mazut 3,5S", "sale_basis": "Bán buôn", "unit": "VND/kg", "zone_1": 17570, "zone_2": 17920},
         {"product": "Dầu Mazut 180 0,5S", "sale_basis": "Bán buôn", "unit": "VND/kg", "zone_1": 23570, "zone_2": 24040},
