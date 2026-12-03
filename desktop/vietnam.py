@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 77
+VERSION = 78
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -775,12 +775,17 @@ def load(
         ):
             cached = json.loads(path.read_text())
             now = datetime.now(TZ)
-            crossed_close = (
-                asof == now.date().isoformat()
-                and now.time() >= EQUITY_CLOSE_CUTOFF
-                and datetime.fromisoformat(cached["price_observed_at"]).time() < EQUITY_CLOSE_CUTOFF
+            after_close_today = asof == now.date().isoformat() and now.time() >= EQUITY_CLOSE_CUTOFF
+            crossed_close = after_close_today and (
+                datetime.fromisoformat(cached["price_observed_at"]).time() < EQUITY_CLOSE_CUTOFF
             )
-            if not crossed_close:
+            dividend_basis = (cached.get("cash_dividends") or {}).get("yield_close_basis") or {}
+            retry_unconfirmed_close = (
+                after_close_today and cached["prices"][-1]["date"] == asof
+                and "unverified" in (cached["price_basis"].get("status"), dividend_basis.get("status"))
+                and time.time() - path.stat().st_mtime >= 120
+            )
+            if not crossed_close and not retry_unconfirmed_close:
                 return cached
         session = session or requests.Session()
         session.headers.update(VIETCAP_HEADERS)
@@ -811,7 +816,7 @@ def load(
                 warnings.append(f"{name}: {type(e).__name__}; missing, not inferred")
                 return {}
 
-        from desktop.technical_vietnam import anchor_history, check_freshness, reconcile_candle
+        from desktop.technical_vietnam import anchor_dnse_close, anchor_history, check_freshness, reconcile_candle
 
         price_reconciliations = []
 
@@ -860,10 +865,13 @@ def load(
 
                 try:
                     observed = hnx_prices.observation(ticker, date.fromisoformat(rows[-1]["date"]))
-                    scaled, basis = anchor_hnx_history(rows, observed)
                 except (ValueError, OSError, requests.RequestException, subprocess.SubprocessError):
                     pass
                 else:
+                    try:
+                        scaled, basis = anchor_hnx_history(rows, observed)
+                    except (ValueError, KeyError, TypeError):
+                        return rows, {**basis, "reason": "source_rejected"}
                     raw["HNX historical price anchor"] = observed
                     sources.append({
                         "name": "HNX historical price anchor",
@@ -871,6 +879,10 @@ def load(
                         "retrieved_at": datetime.now(UTC).isoformat(),
                         "sha256": observed["sha256"],
                     })
+            if basis.get("reason") == "source_unavailable" and rows[-1]["date"] == asof:
+                corroborated = anchor_dnse_close(rows, ticker, exchange, price_observed_at, fetch)
+                if corroborated:
+                    basis = corroborated
             return scaled, basis
 
         price_basis = {}
@@ -1028,8 +1040,13 @@ def load(
                 warnings.append(f"{ticker} treasury disclosures: {type(exc).__name__}")
             if treasury_rollforward:
                 sources.extend(treasury_rollforward["sources"])
+        just_closed = (
+            prices[-1]["date"] == asof == price_observed_at.date().isoformat()
+            and price_observed_at.time() >= EQUITY_CLOSE_CUTOFF
+            and exchange in {"HOSE", "HNX", "UPCOM"}
+        )
         if not prices_only and "status" not in price_basis and (
-            treasury_rollforward or (registry or {}).get("stock_dividend_listing")
+            just_closed or treasury_rollforward or (registry or {}).get("stock_dividend_listing")
         ):
             prices, basis = anchor_completed_prices(prices)
             price_basis.update(basis)

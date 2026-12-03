@@ -3,7 +3,7 @@
 import ast
 import inspect
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -230,7 +230,48 @@ def test_historical_price_anchor_restores_absolute_scale_without_changing_return
         original_rows, unavailable = anchor_history(rows, "VHM", fetch)
         assert original_rows is rows
         assert unavailable["status"] == "unverified"
+        assert unavailable["reason"] == "source_rejected"
         item[field] = original
+    _, delayed = anchor_history(rows, "VHM", lambda *_: {"Success": True, "Data": {"TotalCount": 0, "Data": []}})
+    assert delayed["reason"] == "source_unavailable"
+
+
+@pytest.mark.parametrize("scenario", ["verified", "preclose", "old_quote", "closed_market", "wrong_symbol", "wrong_day", "high_conflict"])
+def test_dnse_anchor_requires_todays_completed_session_and_matching_ohlc(scenario):
+    from urllib.parse import parse_qs, urlsplit
+
+    from desktop.technical_vietnam import anchor_dnse_close
+
+    day = "2026-12-06" if scenario == "closed_market" else "2026-12-03"
+    price_day = "2026-12-02" if scenario == "old_quote" else day
+    hour = "14:59:00" if scenario == "preclose" else "15:03:00"
+    observed_at = datetime.fromisoformat(f"{day}T{hour}+07:00")
+    opened = datetime.fromisoformat(f"{price_day}T09:00:00+07:00")
+    url_calls = []
+
+    def fetch(name, url):
+        url_calls.append(url)
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query)
+        assert name == f"DNSE completed-session price anchor {price_day}"
+        assert parsed.hostname == "api.dnse.com.vn" and query["symbol"] == ["VIC"]
+        assert int(query["from"][0]) < opened.timestamp() < int(query["to"][0])
+        return {
+            "symbol": "VCB" if scenario == "wrong_symbol" else "VIC",
+            "t": [int(opened.timestamp()) - (86400 if scenario == "wrong_day" else 0)],
+            "o": [230], "h": [237 if scenario == "high_conflict" else 236],
+            "l": [225], "c": [236], "v": [3_800_000],
+        }
+
+    row = {"date": price_day, "open": 230_000, "high": 236_000, "low": 225_000, "close": 236_000, "volume": 3_801_500}
+    proof = anchor_dnse_close([row], "VIC", "HOSE", observed_at, fetch)
+    assert len(url_calls) == (0 if scenario in {"old_quote", "preclose", "closed_market"} else 1)
+    if scenario == "verified":
+        assert proof["source"] == "DNSE" and proof["date"] == "2026-12-03"
+        assert proof["observed_close_vnd"] == row["close"] and proof["scale_factor"] == 1
+        assert proof["dnse_volume"] != proof["vietcap_volume"]
+    else:
+        assert proof is None
 
 
 

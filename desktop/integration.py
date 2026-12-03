@@ -474,6 +474,11 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"phiên hoàn tất gần nhất ngày {cell(close['session_date'])}, đã đối chiếu qua "
                     f"{cell(close['source'])}. Ngày của vốn hóa, P/E và P/B là ngày phiên đóng cửa.\n\n"
                 )
+            elif close.get("status") == "analysis_session_close" and close.get("source_url"):
+                text += (
+                    f"Định giá dùng giá đóng cửa ngày {cell(close['session_date'])} đã đối chiếu. "
+                    f"[Nguồn giá {cell(close['source'])}]({close['source_url']})\n\n"
+                )
             shares = valuation.get("registered_share_reconciliation")
             treasury = (shares or {}).get("treasury_rollforward")
             if treasury and shares.get("verified"):

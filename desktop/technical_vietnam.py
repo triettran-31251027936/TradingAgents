@@ -18,26 +18,34 @@ INDICATORS = (
 
 
 _PRICE_HISTORY = "https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx"
+_DNSE_CHART = "https://api.dnse.com.vn/chart-api/v2/ohlcs/stock"
 _SOURCE_BASIS = "Vietcap prices on the provider's current adjustment basis. Historical closes may differ from actual session prices."
 OHLC = ("open", "high", "low", "close")
 
 
-def reconcile_candle(ticker, primary, fetch):
-    """Use a dated DNSE observation only when both price-scale anchors agree."""
+def dnse_candle(ticker, day, fetch, source_name, *, now=None):
     from desktop.vietnam import TZ, normalize_prices
 
-    day = date.fromisoformat(primary["date"])
     start = datetime.combine(day, time.min, TZ)
     end = datetime.combine(day, time.max, TZ)
     query = urlencode({
         "symbol": ticker, "resolution": "1D",
         "from": int(start.timestamp()), "to": int(end.timestamp()),
     })
-    url = f"https://api.dnse.com.vn/chart-api/v2/ohlcs/stock?{query}"
-    raw = fetch(f"DNSE OHLC reconciliation {day}", url)
+    url = f"{_DNSE_CHART}?{query}"
+    raw = fetch(f"{source_name} {day}", url)
+    payload = raw[0] if isinstance(raw, list) and raw else raw
+    if not isinstance(payload, dict) or payload.get("symbol", ticker) != ticker:
+        raise ValueError("DNSE response does not identify the requested instrument")
+    secondary, = normalize_prices(raw, day.isoformat(), start=day.isoformat(), now=now)
+    return url, {key: secondary[key] * 1000 for key in OHLC}, secondary["volume"]
+
+
+def reconcile_candle(ticker, primary, fetch):
+    """Use a dated DNSE observation only when both price-scale anchors agree."""
+    day = date.fromisoformat(primary["date"])
     try:
-        secondary, = normalize_prices(raw, day.isoformat(), start=day.isoformat())
-        prices = {key: secondary[key] * 1000 for key in OHLC}
+        url, prices, volume = dnse_candle(ticker, day, fetch, "DNSE OHLC reconciliation")
         # The chart projects prices in increments of 0.01 thousand VND.
         if any(
             abs(prices[key] - primary[key]) > min(10.001, 0.001 * primary[key])
@@ -55,7 +63,7 @@ def reconcile_candle(ticker, primary, fetch):
         "vietcap_ohlc": {key: primary[key] for key in OHLC},
         "dnse_ohlc_vnd": prices,
         "vietcap_volume": primary["volume"],
-        "dnse_volume": secondary["volume"],
+        "dnse_volume": volume,
     }
 
 
@@ -69,6 +77,12 @@ def anchor_history(rows, ticker, fetch):
     })
     url = f"{_PRICE_HISTORY}?{query}"
     raw = fetch("CafeF historical price anchor", url)
+    unavailable = not raw or (isinstance(raw, dict) and raw.get("Success") is False) or (
+        isinstance(raw, dict) and raw.get("Success") is True
+        and isinstance(data := raw.get("Data"), dict) and data.get("TotalCount") == 0 and data.get("Data") == []
+    )
+    if unavailable:
+        return rows, {"status": "unverified", "reason": "source_unavailable", "description": _SOURCE_BASIS}
     try:
         if raw["Success"] is not True or raw["Data"]["TotalCount"] != 1:
             raise ValueError("Expected one session")
@@ -93,7 +107,7 @@ def anchor_history(rows, ticker, fetch):
         ):
             raise ValueError("Sources disagree on candle shape")
     except (KeyError, TypeError, ValueError, OverflowError):
-        return rows, {"status": "unverified", "description": _SOURCE_BASIS}
+        return rows, {"status": "unverified", "reason": "source_rejected", "description": _SOURCE_BASIS}
     return [
         {**r, **{key: r[key] / anchor["close"] * close for key in OHLC}} for r in rows
     ], {
@@ -109,6 +123,46 @@ def anchor_history(rows, ticker, fetch):
             f"Vietcap OHLC rescaled to the CafeF actual close on {anchor['date']}. "
             "Earlier bars remain adjusted on that session's price scale. Volume is unchanged. "
             "This is not an archived vintage or a certified total-return series."
+        ),
+    }
+
+
+def anchor_dnse_close(rows, ticker, exchange, observed_at, fetch):
+    """Cross-check the just-closed session without inferring a historical price scale."""
+    from desktop.market_calendar import latest_completed_session, trading_day
+    from desktop.vietnam import TZ
+
+    if observed_at.tzinfo is None:
+        raise ValueError("DNSE closing-price observation requires a timezone")
+    observed_at = observed_at.astimezone(TZ)
+    anchor = rows[-1]
+    day = date.fromisoformat(anchor["date"])
+    if (
+        exchange not in {"HOSE", "HNX", "UPCOM"} or day != observed_at.date()
+        or not trading_day(day, exchange) or anchor["date"] != latest_completed_session(observed_at)
+    ):
+        return None
+    try:
+        url, prices, volume = dnse_candle(ticker, day, fetch, "DNSE completed-session price anchor", now=observed_at)
+        if any(not math.isclose(anchor[key], prices[key], rel_tol=0, abs_tol=0.005) for key in OHLC):
+            return None
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return {
+        "status": "anchored",
+        "date": anchor["date"],
+        "observed_close_vnd": anchor["close"],
+        "vietcap_ohlc_vnd": {key: anchor[key] for key in OHLC},
+        "dnse_ohlc_vnd": prices,
+        "vietcap_volume": anchor["volume"],
+        "dnse_volume": volume,
+        "source": "DNSE",
+        "source_url": url,
+        "scale_factor": 1,
+        "description": (
+            f"The Vietcap and DNSE daily OHLC agree for the completed {exchange} session on {day}. "
+            "No rescaling was applied. Earlier bars retain the provider's adjustment basis. "
+            "Vietcap volume is retained; trading-volume scopes can differ."
         ),
     }
 
