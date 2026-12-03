@@ -37,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 65
+VERSION = 66
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1131,6 +1131,7 @@ def load(
             releases = load_releases(asof, cache_dir)
             domestic_macro["official_releases"] = releases
             macro_vietnam.apply_cpi_yoy_release(domestic_macro, releases)
+            macro_vietnam.apply_iip_releases(domestic_macro, releases)
             metrics.update(macro_vietnam.metrics(domestic_macro))
             metrics.update(releases["metrics"])
             domestic_macro["warnings"].extend(releases["warnings"])

@@ -1,5 +1,6 @@
 """Period-specific release facts must not turn nine-month averages into quarters."""
 
+import unicodedata
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -168,3 +169,67 @@ def test_labor_count_future_revision_stays_withheld():
     )
     p["modified_gmt"] = "2026-11-01T00:00:00"
     assert not m.normalize([p], "labor", "2026-10-30", NOW)
+
+
+def iip_post():
+    return {
+        **post(),
+        "date_gmt": "2026-11-03T02:02:48",
+        "modified_gmt": "2026-11-03T02:02:48",
+        "title": {"rendered": "Chỉ số sản xuất công nghiệp tháng Mười năm 2026"},
+        "content": {"rendered": (
+            "Sản xuất công nghiệp tháng Mười tiếp tục duy trì tăng trưởng. "
+            "Chỉ số sản xuất công nghiệp (IIP) trong tháng ước tăng 2,3% so với tháng trước"
+            "<sup>[1]</sup> và tăng 15,0% so với cùng kỳ năm trước. "
+            "Chỉ số sản xuất công nghiệp ngành chế biến, chế tạo tháng Mười tăng 15,7% "
+            "so với cùng kỳ năm trước; ngành cung cấp nước, hoạt động quản lý và xử lý "
+            "rác thải, nước thải tăng 7,8%; ngành sản xuất và phân phối điện tăng 15,7%; "
+            "ngành khai khoáng giảm 4.9%. Tính chung mười tháng, IIP tăng 12,4%. "
+            "<hr /> Chỉ số sản xuất công nghiệp (IIP) trong tháng ước tăng 91,0% "
+            "so với tháng trước và tăng 99,0% so với cùng kỳ năm trước."
+        )},
+    }
+
+
+def test_iip_fetches_monthly_national_and_sector_rates_and_updates_the_tool():
+    from desktop import macro_vietnam
+
+    day = "2026-11-03"
+    now = datetime.fromisoformat(day + "T10:00:00+07:00")
+    assert not m.normalize([iip_post()], "iip", day, now.replace(hour=8))
+    article = iip_post()
+    for field in ("title", "content"):
+        article[field]["rendered"] = unicodedata.normalize("NFD", article[field]["rendered"])
+    record, = m.normalize([article], "iip", day, now)
+    result = m.facts(record, "iip")
+    assert {key: fact["value"] for key, fact in result.items()} == pytest.approx({
+        "vn_release_iip_mom": 0.023,
+        "vn_release_iip_yoy": 0.15,
+        "vn_release_iip_manufacturing_yoy": 0.157,
+        "vn_release_iip_water_yoy": 0.078,
+        "vn_release_iip_power_yoy": 0.157,
+        "vn_release_iip_mining_yoy": -0.049,
+    })
+    assert all(fact["asof"] == "2026-10" for fact in result.values())
+
+    level = {"latest": {"period_end": "2026-09-30", "value": 219.29}}
+    bundle = {
+        "asof": day,
+        "series": {"vn_iip": level},
+        "official_releases": {"metrics": result},
+    }
+    macro_vietnam.apply_iip_releases(bundle, bundle["official_releases"])
+    assert bundle["series"]["vn_iip"] == level
+    assert bundle["series"]["vn_iip_yoy"]["latest"]["value"] == 15
+    assert bundle["series"]["vn_iip_yoy"]["latest"]["source_content_sha256"] == record["content_sha256"]
+
+
+def test_iip_does_not_label_text_about_the_wrong_month_or_prior_year_average():
+    day = "2026-11-03"
+    when = datetime.fromisoformat(day + "T10:00:00+07:00")
+    wrong = iip_post()
+    wrong["content"]["rendered"] = wrong["content"]["rendered"].replace(
+        "trong tháng ước tăng 2,3%", "tháng Sáu ước tăng 2,3%",
+    )
+    row, = m.normalize([wrong], "iip", day, when)
+    assert m.facts(row, "iip") == {}

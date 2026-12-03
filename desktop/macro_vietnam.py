@@ -799,7 +799,6 @@ def load(asof, cache_dir, *, now=None, session=None):
 def apply_published_monthly_rates(bundle):
     from desktop.nso_observations import monthly_rates
 
-    asof = date.fromisoformat(bundle["asof"])
     series = bundle["series"]
     withheld = series.get("vn_iip", {}).get("withheld_observations", [])
     if withheld:
@@ -811,38 +810,62 @@ def apply_published_monthly_rates(bundle):
         level["status"] = "partial"
         level["reason"] = "October 2026 fixed-base observation withheld; latest valid level is earlier"
     for release in monthly_rates(bundle["asof"]):
-        end = release["period_end"]
         for alias, percent in release["percent"].items():
-            prior_entry = series.get(alias, {})
-            previous = prior_entry.get("latest")
-            if previous and previous["period_end"] > end:
-                continue
-            observation = {
-                "period": release["period"], "period_end": end, "value": percent,
-                "published": release["published"], "source_url": release["source_url"],
-            }
-            history = [
-                {**row, "source_url": row.get("source_url", prior_entry.get("source_url"))}
-                for row in prior_entry.get("observations", ()) if row["period_end"] < end
-            ]
-            age = (asof - date.fromisoformat(end)).days
-            series[alias] = {
-                "title": alias,
-                "unit": "percent",
-                "frequency": "M",
-                "status": "stale" if age > FRESHNESS["M"] else "available",
-                "formula": (
-                    "Latest rate comes directly from the dated NSO release. Earlier observations, "
-                    "where present, retain their original source. Published IIP rates are estimates."
-                ),
-                "latest": observation,
-                "observations": [*history, observation],
-                "published": release["published"],
-                "source_url": release["source_url"],
-                "publication_index": release["publication_index"],
-                "source_basis": "verified_official_release",
-                "age_days": age,
-            }
+            apply_monthly_rate(
+                bundle, alias, release["period"], percent, release["published"],
+                release["source_url"], publication_index=release["publication_index"],
+            )
+
+
+def apply_monthly_rate(bundle, alias, period, percent, published, url, **provenance):
+    end = period_end(period, "M").isoformat()
+    series = bundle["series"]
+    prior_entry = series.get(alias, {})
+    previous = prior_entry.get("latest")
+    if previous and previous["period_end"] > end:
+        return
+    observation = {
+        "period": period, "period_end": end, "value": percent,
+        "published": published, "source_url": url, **provenance,
+    }
+    history = [
+        {**row, "source_url": row.get("source_url", prior_entry.get("source_url"))}
+        for row in prior_entry.get("observations", ()) if row["period_end"] < end
+    ]
+    age = (date.fromisoformat(bundle["asof"]) - date.fromisoformat(end)).days
+    series[alias] = {
+        "title": alias,
+        "unit": "percent",
+        "frequency": "M",
+        "status": "stale" if age > FRESHNESS["M"] else "available",
+        "formula": (
+            "Latest rate comes directly from the dated NSO release. Earlier observations, "
+            "where present, retain their original source. Published IIP rates are estimates."
+        ),
+        "latest": observation,
+        "observations": [*history, observation],
+        "published": published,
+        "source_url": url,
+        "source_basis": "verified_official_release",
+        "age_days": age,
+        **provenance,
+    }
+
+
+def apply_iip_releases(bundle, releases):
+    """Prefer observed published IIP growth rates when same-period levels disagree."""
+    for alias in ("vn_iip_mom", "vn_iip_yoy"):
+        fact = releases.get("metrics", {}).get(alias.replace("vn_", "vn_release_", 1), {})
+        if (
+            fact.get("status") == "available"
+            and fact.get("value") is not None
+            and fact.get("unit") == "fraction"
+            and fact.get("source_content_sha256")
+        ):
+            apply_monthly_rate(
+                bundle, alias, fact["asof"], fact["value"] * 100, fact["published"], fact["source"],
+                source_content_sha256=fact["source_content_sha256"],
+            )
 
 
 def apply_cpi_yoy_release(bundle, release):

@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 from datetime import UTC, date, datetime, time as day_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,6 +25,7 @@ TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 API = "https://www.nso.gov.vn/wp-json/wp/v2/posts"
 SEARCH = {
     "cpi": "chỉ số giá tiêu dùng",
+    "iip": "chỉ số sản xuất công nghiệp",
     "labor": "thông cáo báo chí về tình hình lao động",
     "gdp": "thông cáo báo chí tình hình kinh tế",
 }
@@ -45,6 +47,19 @@ MONTHS = {
 }
 
 
+MONTH_PATTERN = "|".join(sorted(MONTHS, key=len, reverse=True))
+IIP_TITLE = re.compile(
+    rf"chỉ số sản xuất công nghiệp tháng (?P<month>{MONTH_PATTERN}) năm (?P<year>20\d{{2}})",
+    re.I,
+)
+IIP_SECTORS = {
+    "manufacturing": r"chế biến, chế tạo",
+    "water": r"cung cấp nước, hoạt động quản lý và xử lý rác thải, nước thải",
+    "power": r"sản xuất và phân phối điện",
+    "mining": r"khai khoáng",
+}
+
+
 def timestamp(value):
     if not isinstance(value, str) or not value:
         raise ValueError("Missing publication/modification date")
@@ -58,10 +73,12 @@ def normalize(posts, kind, asof, now):
     if not isinstance(posts, list):
         raise ValueError("Invalid NSO posts schema")
     for post in posts:
-        title = plain((post.get("title") or {}).get("rendered", ""))
+        title = unicodedata.normalize("NFC", plain((post.get("title") or {}).get("rendered", "")))
         eligible = (
             title.lower().startswith("chỉ số giá tiêu dùng")
             if kind == "cpi"
+            else bool(IIP_TITLE.fullmatch(title))
+            if kind == "iip"
             else bool(re.match(r"^thông cáo báo chí.*tình hình kinh tế", title, re.I))
             if kind == "gdp"
             else title.lower().startswith("thông cáo báo chí") and "lao động" in title.lower()
@@ -78,8 +95,12 @@ def normalize(posts, kind, asof, now):
         link = post.get("link", "")
         if not link.startswith("https://www.nso.gov.vn/"):
             continue
+        html = (post.get("content") or {}).get("rendered", "")
+        if kind == "iip":
+            # The site appends unrelated articles after its horizontal rule.
+            html = re.split(r"<hr\b", html, maxsplit=1, flags=re.I)[0]
         text = (
-            plain((post.get("content") or {}).get("rendered", ""))
+            unicodedata.normalize("NFC", plain(html))
             .replace("–", "-")
             .replace("−", "-")
         )
@@ -138,10 +159,52 @@ def facts(record, kind):
             )
             result[alias]["precision"] = "rounded_estimate"
 
-    if kind == "cpi":
-        month = re.search(
-            r"tháng\s+(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\b", title
+    if kind == "iip":
+        month = IIP_TITLE.fullmatch(title)
+        if not month:
+            return {}
+        month_name = re.escape(month["month"])
+        period = f"{year:04d}-{MONTHS[month['month']]:02d}"
+        published = timestamp(record["published"]).astimezone(TZ)
+        if period >= published.strftime("%Y-%m"):
+            return {}
+
+        # "Trong tháng" is only unambiguous after a lead naming the title month.
+        period_text = rf"tháng\s+{month_name}(?:/{year})?"
+        if re.match(rf"Sản xuất công nghiệp {period_text}\b", body, re.I):
+            period_text = rf"(?:{period_text}|trong tháng)"
+        national = (
+            rf"Chỉ số sản xuất (?:toàn ngành )?công nghiệp \(IIP\) {period_text}\s+"
+            r"(?:ước(?: tính)?\s+)?"
         )
+        mom = r"\s+so với tháng trước(?:\s*\[\d+\])?\s+và\s+"
+        prior_year = r"\s+so với cùng kỳ năm trước"
+        rate = r"(?:tăng|giảm)\s+\d+(?:[,.]\d+)?%"
+        captured = r"(?P<direction>tăng|giảm)\s+(?P<value>\d+(?:[,.]\d+)?)%"
+        capture("vn_release_iip_mom", national + captured + mom + rate + prior_year, period)
+        capture("vn_release_iip_yoy", national + rate + mom + captured + prior_year, period)
+        if not all(f"vn_release_iip_{key}" in result for key in ("mom", "yoy")):
+            return {}
+
+        # The sentence immediately after the national rates can break down that
+        # same monthly year-over-year comparison. End before YTD or regional data.
+        breakdowns = re.finditer(
+            national + rate + mom + rate + prior_year
+            + r"\.\s+((?:Chỉ số sản xuất công nghiệp ngành |Trong đó, ngành )"
+            r"(?:(?!\.\s|\.$).)+)\.(?=\s|$)",
+            body, re.I,
+        )
+        body = " ".join(match[1] for match in breakdowns)
+        for key, name in IIP_SECTORS.items():
+            capture(
+                f"vn_release_iip_{key}_yoy",
+                rf"ngành {name}(?: tháng {month_name})?\s+{captured}"
+                rf"(?:{prior_year})?(?=[;.]|$)",
+                period,
+            )
+        return result
+    elif kind == "cpi":
+        month = re.search(rf"tháng\s+({MONTH_PATTERN})\b", title)
         if not month:
             return {}
         month_name = month[1]
@@ -245,6 +308,7 @@ def load(asof, cache_dir, *, now=None, session=None):
                 "vn_release_cpi_yoy",
                 "vn_release_iip_yoy",
                 "vn_release_iip_mom",
+                *(f"vn_release_iip_{sector}_yoy" for sector in IIP_SECTORS),
                 "vn_release_unemployment",
                 "vn_release_underemployment",
                 "vn_release_youth_unemployment",
@@ -265,8 +329,9 @@ def load(asof, cache_dir, *, now=None, session=None):
             and target < now.date()
             and timestamp(cached["retrieved_at"]).astimezone(TZ).date() <= target
         )
+        ttl_seconds = 3600 if kind == "iip" else 21600
         if not archived and (
-            not cached or now.timestamp() - timestamp(cached["retrieved_at"]).timestamp() >= 21600
+            not cached or now.timestamp() - timestamp(cached["retrieved_at"]).timestamp() >= ttl_seconds
         ):
             try:
                 time.sleep(0.35)
@@ -319,6 +384,12 @@ def load(asof, cache_dir, *, now=None, session=None):
         extracted = facts(latest, kind)
         if not extracted:
             output["warnings"].append(kind + ": period-specific values not extracted; no guess")
+            if kind == "iip":
+                for older in records[1:]:
+                    extracted = facts(older, kind)
+                    if extracted:
+                        latest = older
+                        break
         output["metrics"].update(extracted)
         output["releases"].append(
             {k: v for k, v in latest.items() if k != "text"}
