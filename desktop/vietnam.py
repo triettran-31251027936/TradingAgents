@@ -37,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 66
+VERSION = 67
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -886,6 +886,17 @@ def load(
             if prices_only
             else collect_news(fetch, ticker, news_start, asof, news_article_limit)
         )
+        if not prices_only and ticker == "PLX":
+            from desktop import petrolimex_news
+
+            issuer_session = requests_scope.enter_context(requests.Session())
+            issuer_session.headers.update({"User-Agent": "TradingAgents-Research/0.8"})
+            disclosed, receipt = petrolimex_news.collect(
+                issuer_session, news_start, cutoff, news_article_limit,
+            )
+            sources.extend(receipt["sources"])
+            warnings.extend(receipt["warnings"])
+            news, news_coverage = petrolimex_news.combine(news, news_coverage, disclosed, receipt)
         if news_coverage.get("status") in ("partial", "unavailable"):
             warnings.append(
                 "Company news source incomplete/unavailable; empty sample is not no news"
@@ -1569,6 +1580,10 @@ def capsule(bundle, *, compact=False):
     for section in ("company_news", "market_snapshot", "latest_financial_statements"):
         if section in bundle:
             decoded[section] = bundle[section]
+    if "company_news" not in decoded:
+        issuer_news = [row for row in bundle.get("news", ()) if row.get("source") == "Petrolimex"]
+        if issuer_news:
+            decoded["company_news"] = {"items": issuer_news}
     if bundle.get("cash_dividends"):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):
@@ -1687,7 +1702,7 @@ def vendor_scope(bundle, cache_dir=None):
         )
         return json.dumps(
             {
-                "source": "Vietcap public company-news feed",
+                "source": coverage.get("source_label", "Vietcap public company-news feed"),
                 "coverage": "Headlines/short summaries only; do not claim to have read full articles. No items means no coverage, not no news.",
                 "requested_window": {"start_date": start_date, "end_date": end_date},
                 "snapshot_coverage": coverage,

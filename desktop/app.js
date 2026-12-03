@@ -215,7 +215,8 @@ function renderNewsCoverage(data){
  host.append(node('p',['partial','unavailable'].includes(data.status)?'warning-text':'help',(status[data.status]||'Chưa rõ trạng thái nguồn')+' · '+(data.start_date||'Chưa rõ ngày')+' → '+(data.end_date||'Chưa rõ ngày')));
  host.append(node('p','help','Giữ '+formatNumber(data.items_retained)+' bài · giới hạn '+formatNumber(data.article_limit)+' bài · nhận '+formatNumber(data.pages_received)+' trang.'));
  if(data.limit_reached)host.append(node('p','warning-text','Đã chạm giới hạn bài cấu hình; có thể còn tin chưa được đọc.'));
- host.append(node('p','help','Chỉ tiêu đề và tóm tắt từ nguồn tổng hợp; chưa đọc toàn văn. Mẫu rỗng không có nghĩa không có tin.'));
+ host.append(node('p','help',data.coverage||'Mẫu tiêu đề và tóm tắt trong phạm vi nguồn.'));
+ if(data.issuer)host.append(node('p','help','Công bố Petrolimex giữ '+formatNumber(data.issuer.items_in_snapshot)+' bài · Vietcap giữ '+formatNumber(data.aggregator?.items_retained)+' bài trước khi gộp.'));
 }
 
 function renderMarketNews(data){

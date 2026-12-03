@@ -153,6 +153,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "insider_dealings": quant.get("insider_dealings", {}),
             "domestic_social": quant.get("domestic_social", {}),
             "news_coverage": quant.get("news_coverage", {}),
+            "issuer_news": [row for row in quant.get("news", ()) if row.get("source") == "Petrolimex"],
             "market_news": quant.get("market_news", {}),
             "quote_date": quant["prices"][-1]["date"],
             "metrics": quant["metrics"],
@@ -401,8 +402,22 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 + f"Cửa sổ nguồn: {cell(news_coverage.get('start_date'))} → {cell(news_coverage.get('end_date'))}. "
                 + f"Giới hạn cấu hình: {cell(news_coverage.get('article_limit'))} bài; giữ {cell(news_coverage.get('items_retained'))} bài, nhận {cell(news_coverage.get('pages_received'))} trang. "
                 + f"Trạng thái: {cell(news_coverage.get('status'))}; chạm giới hạn: {cell(news_coverage.get('limit_reached'))}. "
-                + "Chỉ tiêu đề/tóm tắt từ một nguồn tổng hợp, không phải toàn văn hay toàn bộ tin thị trường. Mẫu rỗng không chứng minh không có tin.\n"
+                + cell(news_coverage.get("coverage") or "Mẫu tiêu đề và tóm tắt trong phạm vi nguồn.") + "\n"
             )
+            if q.get("issuer_news"):
+                text += "\n### Công bố trực tiếp của Petrolimex\n\n"
+                for row in q["issuer_news"]:
+                    text += f"- {cell(row['published'][:10])} · [{cell(row['headline'])}]({row['url']})\n"
+                    fund = row.get("operating_facts", {}).get("fuel_price_stabilization_fund")
+                    if fund:
+                        balance = format(fund["values"]["fund_balance"], ",").replace(",", ".")
+                        text += f"  - Ước tồn Quỹ Bình ổn {balance} VND, chu kỳ {fund['cycle_start']} đến trước đợt điều chỉnh {fund['cycle_end_before_price_change']}.\n"
+                    saf = row.get("operating_facts", {}).get("saf_studied_capacity")
+                    if saf:
+                        capacity = format(saf["maximum_proposed_annual_capacity"], ",").replace(",", ".")
+                        text += f"  - Công suất tối đa trong phạm vi nghiên cứu dự án SAF tại Việt Nam là {capacity} tấn/năm.\n"
+                    for image in row.get("table_images", ()):
+                        text += f"  - [Bảng công bố gốc]({image})\n"
         text += "\nCoverage is limited to the recorded sources; domestic shareholder-dealing coverage is aggregator-reported and distinct from exchange-confirmed results; community RSS is a bounded unverified opinion sample, and missing social coverage is not zero sentiment. NSDP macro files may lag newer press releases; read each observation period and freshness warning.\n"
         comparison = (q.get("valuation_reconciliation") or {}).get("quote_comparison")
         if comparison:
