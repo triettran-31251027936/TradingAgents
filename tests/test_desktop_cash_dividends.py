@@ -77,6 +77,41 @@ def test_rights_listing_filters_dates_without_assuming_sort_order(tmp_path, monk
     ) == (6000, None)
 
 
+def test_partial_rights_listing_retains_individually_verified_notices(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import requests
+
+    from desktop import cash_dividends
+
+    page = """
+    <div id="divlistArticlesTCPH_THQ"><table><tbody>
+      <tr><td>1</td><td>30/06/2026</td><td><a href="/ad/197086">VHM: Chi trả cổ tức bằng tiền</a></td></tr>
+    </tbody></table><span id="next">›</span></div>
+    """
+    monkeypatch.setattr(cash_dividends, "parse", lambda *_: {"isin": "VN000000VHM0"})
+
+    def get(url, **kwargs):
+        assert url == "https://vsdc.vn/ad/197086"
+        return SimpleNamespace(url=url, content=NOTICE.encode(), text=NOTICE, raise_for_status=lambda: None)
+
+    def post(url, **kwargs):
+        assert kwargs["json"]["CurrentPage"] == 2
+        raise requests.HTTPError("Source unavailable")
+
+    data = cash_dividends.load(
+        "VHM", "2026-07-01", tmp_path, now=datetime(2026, 7, 1, 10, tzinfo=TZ),
+        session=SimpleNamespace(get=get, post=post),
+        issuer_page=lambda *_: ("https://vsdc.vn/vi/s-detail/6951", page),
+    )
+    row, = data["records"]
+    assert row["cash_vnd_per_eligible_share"] == 6000
+    assert data["listing_pages_reviewed"] == 1 and data["status"] == "partial"
+    assert data["stock_rights"]["status"] == data["upcoming_stock_rights"]["status"] == "partial"
+    assert "page 2 unavailable" in data["warnings"][0]
+    assert metrics(data)["latest_cash_dividend_per_eligible_share"]["value"] is None
+
+
 def test_announced_stock_right_stays_out_of_realized_share_basis(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

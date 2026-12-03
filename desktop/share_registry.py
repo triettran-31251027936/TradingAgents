@@ -276,7 +276,7 @@ def _dated_registration(soup, registry, ticker, asof, session):
     }, raw
 
 
-def load(ticker, asof, cache_dir, *, now=None, session=None):
+def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
     ticker = symbol(ticker)
     now = (now or datetime.now(TZ)).astimezone(TZ)
     target = datetime.strptime(asof, "%Y-%m-%d").date()
@@ -304,7 +304,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
             return cached
     session = session or requests.Session()
     try:
-        url, raw = fetch_registry(ticker, session)
+        url, raw = (issuer_page or fetch_registry)(ticker, session)
         soup = sanitized_page(raw)
         raw = str(soup)
         record = {
@@ -401,7 +401,7 @@ def parse_transfer(raw, ticker, published, start, cutoff):
     }
 
 
-def load_transfers(ticker, asof, cache_dir, *, now=None, session=None):
+def load_transfers(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
     ticker = symbol(ticker)
     now = (now or datetime.now(TZ)).astimezone(TZ)
     target = datetime.strptime(asof, "%Y-%m-%d").date()
@@ -418,7 +418,7 @@ def load_transfers(ticker, asof, cache_dir, *, now=None, session=None):
             return cached
     session = session or requests.Session()
     try:
-        issuer_url, raw = fetch_registry(ticker, session)
+        issuer_url, raw = (issuer_page or fetch_registry)(ticker, session)
         page = BeautifulSoup(raw, "html.parser")
         # Validate the underlying security, even when its current registration
         # includes events after the requested date.
@@ -452,14 +452,18 @@ def load_transfers(ticker, asof, cache_dir, *, now=None, session=None):
             covered = (previous_stamp is not None and previous_stamp < start) or not listing.select_one("#next")
             if covered or page_index == TRANSFER_PAGE_LIMIT:
                 break
-            fragment = response_text(session.post(
-                ROOT + "/isuisser-tcdk/search",
-                json={"SearchKey": issuer_url.rsplit("/", 1)[-1],
-                      "CurrentPage": page_index + 1, "RecordOnPage": 10},
-                headers=headers, timeout=(8, 20),
-            ))
+            try:
+                fragment = response_text(session.post(
+                    ROOT + "/isuisser-tcdk/search",
+                    json={"SearchKey": issuer_url.rsplit("/", 1)[-1],
+                          "CurrentPage": page_index + 1, "RecordOnPage": 10},
+                    headers=headers, timeout=(8, 20),
+                ))
+            except (requests.RequestException, ValueError) as exc:
+                result["warnings"].append(f"VSDC issuer page {page_index + 1} unavailable: {type(exc).__name__}")
+                break
             listing = BeautifulSoup(fragment, "html.parser")
-        if not covered or len(candidates) > TRANSFER_NOTICE_LIMIT:
+        if (not covered and not result["warnings"]) or len(candidates) > TRANSFER_NOTICE_LIMIT:
             result["warnings"].append("VSDC issuer listing or notice limit reached")
         for url, stamp in list(candidates.items())[:TRANSFER_NOTICE_LIMIT]:
             try:

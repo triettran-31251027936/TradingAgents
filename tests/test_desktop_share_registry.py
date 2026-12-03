@@ -178,7 +178,8 @@ def test_arbitrary_non_additive_or_misdated_histories_still_withheld(wrong):
         m.parse(ipo_page().replace(*wrong), "AAA", "2026-10-30")
 
 
-def test_transfer_cutoff_uses_publication_and_effective_dates(tmp_path):
+@pytest.mark.parametrize("page_failed", [False, True])
+def test_transfer_cutoff_uses_publication_and_effective_dates(tmp_path, page_failed):
     def notice_row(number, day):
         return (
             f'<li><h3><a href="/ad/{number}">AAA: Chuyển quyền sở hữu</a></h3>'
@@ -207,11 +208,14 @@ def test_transfer_cutoff_uses_publication_and_effective_dates(tmp_path):
                 return super().post(url, **kw)
             self.calls.append(url)
             assert kw["json"] == {"SearchKey": "12", "CurrentPage": 2, "RecordOnPage": 10}
+            if page_failed:
+                raise requests.HTTPError("Source unavailable")
             return Response(url, '<ul class="list-news">' + notice_row(19, "27/10/2025") + '</ul>')
 
     session = TransferSession()
     result = m.load_transfers("AAA", "2026-10-29", tmp_path, now=NOW, session=session)
-    assert result["status"] == "available"
+    assert result["status"] == ("partial" if page_failed else "available")
+    assert bool(result["warnings"]) == page_failed
     row, = result["records"]
     assert row["shares"] == 100 and row["effective_date"] == "2026-10-27"
     assert row["published"].startswith("2026-10-28T09:00:00")

@@ -123,7 +123,7 @@ def _stock_notices(candidates, ticker, isin, cutoff, session):
     return rights
 
 
-def load(ticker, asof, cache_dir, *, now=None, session=None):
+def load(ticker, asof, cache_dir, *, now=None, session=None, issuer_page=None):
     ticker = symbol(ticker)
     now = (now or datetime.now(TZ)).astimezone(TZ)
     target = date.fromisoformat(asof)
@@ -140,7 +140,7 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
             return cached
     session = session or requests.Session()
     try:
-        issuer_url, raw = fetch_registry(ticker, session)
+        issuer_url, raw = (issuer_page or fetch_registry)(ticker, session)
         identity = parse(raw, ticker, now.date().isoformat())
         result["source_url"] = issuer_url
         page = BeautifulSoup(raw, "html.parser")
@@ -193,11 +193,15 @@ def load(ticker, asof, cache_dir, *, now=None, session=None):
             if index == MAX_PAGES:
                 listing_warnings.append("VSDC corporate-rights page limit reached")
                 break
-            fragment = response_text(session.post(
-                ROOT + "/isuisser-thq/search",
-                json={"SearchKey": issuer_url.rsplit("/", 1)[-1], "CurrentPage": index + 1, "RecordOnPage": 10},
-                headers=headers, timeout=(8, 20),
-            ))
+            try:
+                fragment = response_text(session.post(
+                    ROOT + "/isuisser-thq/search",
+                    json={"SearchKey": issuer_url.rsplit("/", 1)[-1], "CurrentPage": index + 1, "RecordOnPage": 10},
+                    headers=headers, timeout=(8, 20),
+                ))
+            except (requests.RequestException, ValueError) as exc:
+                listing_warnings.append(f"VSDC corporate-rights page {index + 1} unavailable: {type(exc).__name__}")
+                break
             listing = BeautifulSoup(fragment, "html.parser")
         result["listing_pages_reviewed"] = len(seen_pages)
         result["listing_rows_reviewed"] = rows_reviewed

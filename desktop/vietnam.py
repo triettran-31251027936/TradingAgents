@@ -15,8 +15,9 @@ import subprocess
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, date, datetime, time as day_time, timedelta
+from functools import cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -36,7 +37,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 63
+VERSION = 64
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -759,7 +760,7 @@ def load(
             else f"_news{news_article_limit}_global{global_news_article_limit}x{global_news_lookback_days}.json"
         )
     )
-    with LOCK:
+    with LOCK, ExitStack() as requests_scope:
         if (
             path.exists()
             and not path.is_symlink()
@@ -934,9 +935,11 @@ def load(
         from desktop.company_profile import normalize as normalize_company
 
         company_profile = normalize_company(details, ticker, asof, valuation_observed_at)
-        from desktop.share_registry import load as load_registry
+        from desktop import share_registry
 
-        registry = None if prices_only else load_registry(ticker, asof, cache_dir)
+        vsdc = None if prices_only else requests_scope.enter_context(requests.Session())
+        vsdc_inputs = {"session": vsdc, "issuer_page": cache(share_registry.fetch_registry)}
+        registry = None if prices_only else share_registry.load(ticker, asof, cache_dir, **vsdc_inputs)
         if registry:
             sources.append(
                 {
@@ -1207,10 +1210,8 @@ def load(
                 )
                 if observed and observed["asof"] == asof:
                     insider_dealings = observed
-            from desktop.share_registry import load_transfers
-
             try:
-                transfers = load_transfers(ticker, asof, cache_dir)
+                transfers = share_registry.load_transfers(ticker, asof, cache_dir, **vsdc_inputs)
             except (OSError, ValueError) as exc:
                 transfers = {"status": "unavailable", "records": [], "warnings": [type(exc).__name__]}
             insider_dealings = insider_vietnam.corroborate_historical(
@@ -1364,7 +1365,7 @@ def load(
         if not prices_only:
             from desktop import cash_dividends
 
-            cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir)
+            cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
             metrics.update(cash_dividends.metrics(cash_dividend_evidence))
             dividend_close = price_basis
             if not price_basis and prices[-1]["date"] == asof and cash_dividend_evidence["status"] == "available":
