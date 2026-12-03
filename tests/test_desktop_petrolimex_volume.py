@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from bs4 import BeautifulSoup
 
-from desktop import petrolimex_news as news, petrolimex_volume as volume
+from desktop import image_table_ocr, petrolimex_news as news, petrolimex_volume as volume
 
 
 def test_volume_uses_column_headings_and_preserves_published_rounding(monkeypatch):
@@ -46,7 +46,7 @@ def test_volume_distinguishes_printed_dash_from_blank_or_conflicting_ocr(monkeyp
         volume.read_cell(blank, "", "test")
     number = blank.copy()
     number[8:20, 27:35] = 0
-    monkeypatch.setattr(volume, "command", lambda *args, **kw: b"101")
+    monkeypatch.setattr(image_table_ocr, "command", lambda *args, **kw: b"101")
     with pytest.raises(ValueError, match="mâu thuẫn"):
         volume.read_cell(number, "102", "test")
 

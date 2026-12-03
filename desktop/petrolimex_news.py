@@ -203,7 +203,7 @@ def article(page, candidate, channel, cutoff, receipt):
 
 
 def inspect_article(session, candidate, channel, cutoff):
-    from desktop import petrolimex_tables, petrolimex_volume
+    from desktop import petrolimex_price_images, petrolimex_retail, petrolimex_tables, petrolimex_volume
 
     page, receipt = read(session, candidate[1])
     sources = [receipt]
@@ -224,6 +224,21 @@ def inspect_article(session, candidate, channel, cutoff):
         except (requests.RequestException, ValueError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             issues.append("Bảng nhập–xuất Petrolimex: " + reason)
+    if petrolimex_price_images.KEY not in facts and petrolimex_retail.NOTICE.fullmatch(record["headline"]):
+        for image in images[:2]:
+            try:
+                raw, attachment = read_source(session, image, "Petrolimex OCR price image")
+                table = petrolimex_price_images.observe(raw, record, image, attachment, cutoff)
+            except (requests.RequestException, ValueError) as exc:
+                reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            else:
+                facts[petrolimex_price_images.KEY] = table
+                sources.append(attachment)
+                if len(images) == 1:
+                    issues = [i for i in issues if i != "Petrolimex: có ảnh bảng chưa được đối chiếu số liệu"]
+                break
+        else:
+            issues.append("Ảnh biểu giá Petrolimex: " + reason)
     record["table_coverage"] = {
         "images_linked": len(images),
         "tables_verified": len(facts),
