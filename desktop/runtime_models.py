@@ -143,6 +143,7 @@ class Runtime:
         self.handoffs = {}
         self.news_tool_receipts = {}
         self.market_tool_receipts = {}
+        self.dcf_tool_receipts = {}
         self.incomplete_roles = {}
         self._checkpoint = None
         from desktop.account_metrics import evidence
@@ -247,7 +248,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
-            "issuer_outlook", "stock_actions", "filings_catalog", "bank_screen", "bank_equity",
+            "issuer_outlook", "stock_actions", "filings_catalog", "bank_screen", "bank_equity", "enterprise_dcf_inputs",
         )
         return {
             "role": role,
@@ -432,6 +433,20 @@ class Runtime:
                 )
                 if role == "Fundamentals Analyst" and equity.get("status") == "available":
                     text += "Use bank_equity_scenario for changes to explicit sustainable assumptions.\n"
+            if self.quant.get("enterprise_dcf_inputs"):
+                text += (
+                    "\nENTERPRISE DCF INPUTS: Use the observed statement/market dates and source for reported "
+                    "cash, borrowing, interest, capex and share basis. Review working-capital reversals "
+                    "before extrapolating historical CFO. Separate equity claims, noncontrolling interests "
+                    "and non-operating assets in the enterprise-to-common-equity bridge. Label book debt "
+                    "as a proxy when used. Compare the implied value only at a consistent currency and share basis.\n"
+                )
+                if role == "Fundamentals Analyst":
+                    text += (
+                        "The dcf tool requires explicit forward FCFF or justified growth stages and a discount "
+                        "rate or WACC assumptions. If these inputs lack evidence, report them as missing. "
+                        "Describe any invoked result as conditional on its supplied inputs.\n"
+                    )
             if self.quant.get("operating_disclosure"):
                 text += (
                     "\nUse the issuer's comparable nine-month operating results in operating_disclosure, "
@@ -787,6 +802,28 @@ class Runtime:
                 self.capture_news_tools(value)
             elif role == "Market Analyst":
                 self.capture_market_tool(value)
+            elif role == "Fundamentals Analyst" and self.quant.get("enterprise_dcf_inputs"):
+                for message in messages(value):
+                    if not (
+                        isinstance(message, ToolMessage) and message.name == "dcf"
+                        and message.status == "success" and isinstance(message.content, str)
+                    ):
+                        continue
+                    try:
+                        output = json.loads(message.content)
+                        if (
+                            output["ticker"] != self.quant["ticker"] or output["asof"] != self.quant["analysis_date"]
+                            or output["currency"] != "VND" or not isinstance(output["dcf"]["grid"], dict)
+                        ):
+                            continue
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    checksum = hashlib.sha256(message.content.encode()).hexdigest()
+                    with self.lock:
+                        self.dcf_tool_receipts[checksum] = {
+                            "snapshot_fingerprint": self.quant["fingerprint"], "result_sha256": checksum,
+                            "output": output,
+                        }
         if isinstance(result, AIMessage) and not result.tool_calls:
             finish = result.response_metadata.get("finish_reason")
             with self.lock:

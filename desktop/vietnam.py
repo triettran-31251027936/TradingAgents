@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 91
+VERSION = 92
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1650,6 +1650,11 @@ def load(
             from desktop.bank_equity import evidence as bank_equity_evidence
 
             bundle["bank_equity"] = bank_equity_evidence(bundle)
+        if not prices_only:
+            from desktop.enterprise_dcf import inputs as dcf_inputs
+
+            if valuation_inputs := dcf_inputs(bundle):
+                bundle["enterprise_dcf_inputs"] = valuation_inputs
         bundle = _safe(bundle)
         bundle["fingerprint"] = digest({k: v for k, v in bundle.items() if k != "sources"})
         if not prices_only:
@@ -1758,6 +1763,8 @@ def capsule(bundle, *, compact=False):
         decoded["filings_catalog"] = bundle["filings_catalog"]
     if bundle.get("bank_equity"):
         decoded["bank_equity"] = bundle["bank_equity"]
+    if bundle.get("enterprise_dcf_inputs"):
+        decoded["enterprise_dcf_inputs"] = bundle["enterprise_dcf_inputs"]
     if bundle.get("bank_screen"):
         from desktop.bank_screen import compact as bank_screen_summary
 

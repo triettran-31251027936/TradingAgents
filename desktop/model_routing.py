@@ -205,6 +205,10 @@ def apply_role_models(graph, routes, callbacks=(), runtime=None):
             from desktop.bank_equity import make_tool as make_equity_tool
 
             tools.append(make_equity_tool(equity))
+        if enterprise := runtime.quant.get("enterprise_dcf_inputs"):
+            from desktop.enterprise_dcf import make_tool as make_dcf_tool
+
+            tools.append(make_dcf_tool(enterprise))
         if tools:
             extensions["fundamentals_tools"] = tuple(tools)
     graph.workflow = graph.graph_setup.setup_graph(

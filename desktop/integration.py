@@ -184,6 +184,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "relative_valuation": quant.get("relative_valuation"),
             "bank_screen": quant.get("bank_screen"),
             "bank_equity": quant.get("bank_equity"),
+            "enterprise_dcf_inputs": quant.get("enterprise_dcf_inputs"),
             "market_risk": quant.get("market_risk"),
             "issuer_outlook": quant.get("issuer_outlook", {}),
             "filings_catalog": quant.get("filings_catalog"),
@@ -207,6 +208,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
         result["handoffs"] = runtime.handoffs
         result["news_tool_receipts"] = list(runtime.news_tool_receipts.values())
         result["market_tool_receipts"] = list(runtime.market_tool_receipts.values())
+        result["dcf_tool_receipts"] = list(runtime.dcf_tool_receipts.values())
         result["account_metrics"] = runtime.account_metrics
         if runtime.portfolio_risk:
             result["portfolio_risk"] = runtime.portfolio_risk
@@ -449,6 +451,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             from desktop.bank_equity import report as bank_equity_report
 
             text += bank_equity_report(bank_equity)
+        if dcf_inputs := q.get("enterprise_dcf_inputs"):
+            from desktop.enterprise_dcf import report as enterprise_dcf_report
+
+            text += enterprise_dcf_report(dcf_inputs, result.get("dcf_tool_receipts", ()))
         market_risk = q.get("market_risk") or {}
         if market_risk.get("status") == "available":
             from desktop.benchmark_risk import report as market_risk_report

@@ -76,6 +76,13 @@ class RuntimeCheckpoint:
             ):
                 raise ValueError("Invalid market tool receipts")
             self.runtime.market_tool_receipts = market_tool_receipts
+            dcf_tool_receipts = value.get("dcf_tool_receipts", {})
+            if not isinstance(dcf_tool_receipts, dict) or any(
+                not isinstance(row, dict) or row.get("snapshot_fingerprint") != self.fingerprint
+                for row in dcf_tool_receipts.values()
+            ):
+                raise ValueError("Invalid DCF tool receipts")
+            self.runtime.dcf_tool_receipts = dcf_tool_receipts
             self.runtime.decision = decision
             self.runtime.paid_budget.calls = calls
             self.usage.items = value["usage_items"]
@@ -140,6 +147,7 @@ class RuntimeCheckpoint:
                             "decision",
                             "news_tool_receipts",
                             "market_tool_receipts",
+                            "dcf_tool_receipts",
                         )
                     }
                 )
