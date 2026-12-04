@@ -839,6 +839,17 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
         text += portfolio_risk_report(portfolio_risk)
     account = result.get("account_metrics") or {}
     if account.get("status") == "available":
+        if terms := account.get("execution_terms"):
+            text += (
+                "\n### Khả năng lập lệnh theo lô\n\n"
+                f"Vị thế hiện giữ **{terms['shares_held']} cổ phiếu**, "
+                f"trong đó **{terms['settled_unreserved_shares']}** đã về và đang khả dụng. "
+                f"Tối đa có thể bán **{terms['max_board_lot_sell_shares']} cổ phiếu lô chẵn**. "
+            )
+            if terms["odd_lot_quote_eligible"]:
+                text += f"Một lệnh lô lẻ có thể bán tối đa **{terms['max_odd_lot_sell_shares']} cổ phiếu**.\n"
+            else:
+                text += "Tài khoản chưa có báo giá lô lẻ phù hợp cho lượt phân tích này.\n"
         quote = account.get("odd_lot_quote")
         if quote and quote["status"] == "observed":
             text += (

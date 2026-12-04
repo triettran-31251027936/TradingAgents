@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import math
 
+from desktop.odd_lot_quotes import valid_for
+from desktop.paper import remaining_position_notional, tick
+
 
 def evidence(bundle, book):
     if not book:
@@ -58,24 +61,15 @@ def evidence(bundle, book):
         "VND/day",
         "ticker exposure × historical single-stock CVaR95; no diversification or market-impact model",
     )
-    cap = (
-        max(
-            0,
-            nav * book["max_position_fraction"]
-            - (value or 0)
-            - book.get("reserved_buy_value", {}).get(ticker, 0),
-        )
-        if value is not None
-        else None
-    )
+    cap = max(0, remaining_position_notional(book, ticker))
     add(
         "remaining_position_budget",
         cap,
         "VND",
-        "NAV × configured position cap - current canonical exposure - approved pending buy notional",
+        "NAV × configured position cap − ledger-marked exposure − approved pending buy notional",
     )
     affordable = None
-    if close is not None and close > 0 and cap is not None:
+    if close is not None and close > 0:
         affordable = max(
             0,
             math.floor(
@@ -89,14 +83,20 @@ def evidence(bundle, book):
         "shares",
         "floor(min(cash incl commission capacity, position-cap capacity) / 100) ×100; uses reference close only, NOT an executable recommendation or future fill price",
     )
+    settled = position.get("available_quantity", 0)
     add(
         "settled_sell_quantity",
-        position.get("available_quantity", 0),
+        settled,
         "shares",
         "Only settled/unreserved holdings supplied by the virtual account",
     )
     odd = book.get("odd_lot_quote")
-    if odd and odd["status"] == "observed" and odd.get("best_ask_vnd") and cap is not None:
+    exchange = bundle.get("exchange")
+    odd_allowed = (
+        exchange == "HOSE" and book.get("odd_lot_enabled") is True
+        and valid_for(odd, ticker, bundle.get("analysis_date"))
+    )
+    if odd_allowed and odd.get("best_ask_vnd"):
         ask = odd["best_ask_vnd"]
         odd_capacity = max(0, min(99, math.floor(min(
             book["available_cash"] / (ask * (1 + book["commission"])), cap / ask
@@ -112,6 +112,29 @@ def evidence(bundle, book):
         "account_clock": book["clock"],
         "account_fingerprint": book["fingerprint"],
         "metrics": rows,
+        "execution_terms": {
+            "ticker": ticker,
+            "quote_date": bundle["prices"][-1]["date"],
+            "available_cash_vnd": book["available_cash"],
+            "nav_vnd": nav,
+            "commission_fraction": book["commission"],
+            "sell_tax_fraction": book.get("sell_tax"),
+            "reference_close_vnd": close,
+            "tick_at_reference_vnd": tick(exchange, close) if exchange in {"HOSE", "HNX", "UPCOM"} and close else None,
+            "board_lot_shares": 100,
+            "max_board_lot_buy_at_close": affordable,
+            "shares_held": quantity,
+            "settled_unreserved_shares": settled,
+            "max_board_lot_sell_shares": settled // 100 * 100,
+            "max_odd_lot_sell_shares": min(99, settled) if odd_allowed else 0,
+            "odd_lot_quote_eligible": odd_allowed,
+            **({
+                "odd_lot_observed_at": odd["observed_at"],
+                "odd_lot_best_bid_vnd": odd.get("best_bid_vnd"),
+                "odd_lot_best_ask_vnd": odd.get("best_ask_vnd"),
+                "max_odd_lot_buy_at_ask": rows.get("max_odd_lot_shares_at_observed_ask", {}).get("value"),
+            } if odd_allowed else {}),
+        },
         **({"odd_lot_quote": odd} if odd else {}),
         "limitations": "Reference calculations only. Any proposed order must be checked again at its actual limit, fees, current book and human approval.",
     }

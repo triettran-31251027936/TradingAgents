@@ -18,8 +18,9 @@ import pandas as pd
 
 from desktop.market_board import phase
 from desktop.market_calendar import retired_venue, trading_day
+from desktop.odd_lot_quotes import valid_for
 from desktop.paper import Store, VNCommission, _utc, validate_order
-from desktop.stock_actions import ex_date_crossed
+from desktop.stock_actions import dates_after_quote, ex_date_crossed
 from desktop.vietnam import digest
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -32,6 +33,10 @@ def local(value):
     if dt.tzinfo is None:
         raise ValueError("Thời gian phải có múi giờ.")
     return dt.astimezone(TZ)
+
+
+def _order_ex_date(order, day):
+    return next((ex_date for ex_date in order.get("announced_ex_dates", ()) if day >= ex_date), None)
 
 
 def run_broker(orders, frames, now, exchanges, initial_cash=STARTING_CASH, *, odd_events=None):
@@ -141,10 +146,12 @@ def run_broker(orders, frames, now, exchanges, initial_cash=STARTING_CASH, *, od
         def next(self):
             for order in orders:
                 data = feeds.get(order["ticker"])
-                if data is None or not len(data) or order["id"] in self.sent:
+                if data is None or not len(data) or order["id"] in self.sent or order.get("prior_ex_date_expiry"):
                     continue
                 end = data.datetime.datetime(0).replace(tzinfo=TZ)
                 approved = local(order["approved_at"])
+                if _order_ex_date(order, end.date().isoformat()):
+                    continue
                 if end < approved or (order.get("lot") == "odd" and end.date() != approved.date()):
                     continue
                 is_event = bool(data.event_kind[0])
@@ -215,6 +222,9 @@ def run_broker(orders, frames, now, exchanges, initial_cash=STARTING_CASH, *, od
             local(order["approved_at"]).date().isoformat()
             if order.get("lot") == "odd" else eligible.get(order["id"])
         )
+        ex_date = order.get("prior_ex_date_expiry") or _order_ex_date(order, now.date().isoformat())
+        if ex_date and row["state"] == "APPROVED" and not row["filled_quantity"] and order["id"] not in eligible:
+            row.update(state="EXPIRED", expired_for_ex_date=ex_date)
         close = daytime(15) if order["exchange"] == "UPCOM" else daytime(14, 45)
         if (
             (
@@ -320,13 +330,11 @@ class PracticeStore(Store):
                 "data_gaps": intent["data_gaps"],
                 "mode": "local_backtrader_live_minutes",
             }
+            announced = dates_after_quote(bundle.get("stock_actions"), order["ticker"], quote["date"])
+            if announced:
+                order["announced_ex_dates"] = announced
             if type(intent["quantity"]) is int and 0 < intent["quantity"] < 100 and exchange == "HOSE":
-                quote = bundle.get("odd_lot_quote") or {}
-                if (
-                    quote.get("status") != "observed"
-                    or quote.get("ticker") != bundle["ticker"]
-                    or str(quote.get("observed_at", ""))[:10] != today
-                ):
+                if not valid_for(bundle.get("odd_lot_quote"), bundle["ticker"], today):
                     raise ValueError("Cần báo giá lô lẻ TVSI đúng mã và ngày trước khi tạo đề xuất.")
                 order["lot"] = "odd"
             validate_order(order, book)
@@ -362,6 +370,8 @@ class PracticeStore(Store):
                 "TIỀN ẢO · Lô lẻ HOSE. Chỉ dùng giá và khối lượng khớp TVSI đã đối chiếu sau khi duyệt, "
                 "không dùng nến lô chẵn. Lệnh hết hạn cuối ngày duyệt. Dữ liệu gộp có thể làm lệnh không khớp."
             )
+        if dates := preview["order"].get("announced_ex_dates"):
+            preview["matching"] += f" Cơ sở giá của lệnh hết hiệu lực từ ngày không hưởng quyền {dates[0]}."
         preview["starting_capital"] = STARTING_CASH
         preview["preview_hash"] = digest({k: v for k, v in preview.items() if k != "preview_hash"})
         return preview
@@ -497,6 +507,8 @@ class PracticeStore(Store):
             ]
             prior_results = {r["id"]: json.loads(r["result"] or "{}") for r in approved_rows}
             for order in orders:
+                if ex_date := prior_results[order["id"]].get("expired_for_ex_date"):
+                    order["prior_ex_date_expiry"] = ex_date
                 if not db.execute(
                     "SELECT 1 FROM processed_approvals WHERE order_id=?", (order["id"],)
                 ).fetchone():
@@ -524,6 +536,7 @@ class PracticeStore(Store):
                 relevant = [
                     r for r in rows if r["time"] + 60 >= approved.timestamp()
                     and trading_day(datetime.fromtimestamp(r["time"], TZ).date(), order["exchange"])
+                    and not _order_ex_date(order, datetime.fromtimestamp(r["time"], TZ).date().isoformat())
                 ]
                 if relevant:
                     cursor = approved.replace(second=0, microsecond=0)
@@ -566,10 +579,10 @@ class PracticeStore(Store):
                 p["market_value"] for p in result["positions"].values()
             )
             for order in orders:
-                if order.get("lot") != "odd" and order["ticker"] not in frames:
-                    raise ValueError("Thiếu nến của lệnh đã duyệt; không tự tái tạo giao dịch.")
                 existing = prior_results[order["id"]]
                 current = result["orders"][order["id"]]
+                if order.get("lot") != "odd" and order["ticker"] not in frames and not current.get("expired_for_ex_date"):
+                    raise ValueError("Thiếu nến của lệnh đã duyệt; không tự tái tạo giao dịch.")
                 if existing.get("state") in FINAL_ORDER_STATES and current != existing:
                     raise ValueError("Kết quả lệnh đã kết thúc thay đổi; dừng đối soát.")
                 if current["filled_quantity"] < existing.get("filled_quantity", 0):

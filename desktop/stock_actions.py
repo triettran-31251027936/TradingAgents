@@ -89,6 +89,13 @@ def ex_date_crossed(actions, ticker, asof, quote_date):
     ), None)
 
 
+def dates_after_quote(actions, ticker, quote_date):
+    return sorted({
+        row["ex_date"] for row in (actions or {}).get("records", ())
+        if row["ticker"] == ticker and row["ex_date"] > quote_date
+    })
+
+
 def report(actions):
     lines = []
     for row in actions.get("records", ()):

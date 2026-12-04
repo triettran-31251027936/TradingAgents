@@ -15,6 +15,13 @@ BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
 MAX_DECODED = 4_000_000
 
 
+def valid_for(quote, ticker, analysis_date):
+    return bool(
+        quote and quote.get("status") == "observed" and quote.get("ticker") == ticker
+        and str(quote.get("observed_at", ""))[:10] == analysis_date
+    )
+
+
 def decode(frame):
     """Decode the LZ-String Base64 wire format used by the public board."""
     if not isinstance(frame, str) or not frame or len(frame) > 1_000_000:

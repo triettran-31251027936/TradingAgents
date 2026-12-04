@@ -40,6 +40,12 @@ def tick(exchange, price):
     raise ValueError("Chưa xác minh được sàn; không đoán bước giá.")
 
 
+def remaining_position_notional(book, ticker):
+    marked = book["positions"].get(ticker, {}).get("market_value", 0)
+    reserved = book.get("reserved_buy_value", {}).get(ticker, 0)
+    return book["nav"] * book["max_position_fraction"] - marked - reserved
+
+
 def validate_order(order, book):
     quantity = order["quantity"]
     price = order["limit_price"]
@@ -57,10 +63,7 @@ def validate_order(order, book):
         required = quantity * price * (1 + book["commission"])
         if required > book["available_cash"] + 1e-6:
             raise ValueError("Không đủ tiền ảo khả dụng sau phí và các lệnh đã duyệt.")
-        current = book["positions"].get(order["ticker"], {}).get("market_value", 0) + book.get(
-            "reserved_buy_value", {}
-        ).get(order["ticker"], 0)
-        if current + quantity * price > book["nav"] * book["max_position_fraction"] + 1e-6:
+        if quantity * price > remaining_position_notional(book, order["ticker"]) + 1e-6:
             raise ValueError("Lệnh vượt giới hạn tỷ trọng mô phỏng của tài khoản.")
     elif quantity > book["positions"].get(order["ticker"], {}).get("available_quantity", 0):
         raise ValueError("Không đủ cổ phiếu đã về tài khoản; không bán khống/bán trước T+2.")

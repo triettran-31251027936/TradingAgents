@@ -17,12 +17,13 @@ def test_vhm_odd_quote_decodes_exact_prices_and_keeps_round_lot_guard():
         board_row(payload["message"], "VIC")
     with pytest.raises(ValueError):
         decode(FRAME[:10])
-    q = {"ticker": "VHM.VN", "prices": [{"date": "2026-11-11"}],
+    q = {"ticker": "VHM.VN", "exchange": "HOSE", "analysis_date": "2026-11-12",
+         "prices": [{"date": "2026-11-11"}],
          "metrics": {"close": {"value": 62500}}}
     book = {"mode": "local_backtrader_live_minutes", "clock": "2026-11-12",
             "fingerprint": "book", "nav": 3_000_000, "available_cash": 3_000_000,
-            "positions": {}, "max_position_fraction": 1, "commission": 0.0015,
-            "odd_lot_quote": {**quote, "status": "observed", "observed_at": "2026-11-12T11:00:00+07:00"}}
+            "positions": {}, "max_position_fraction": 1, "commission": 0.0015, "odd_lot_enabled": True,
+            "odd_lot_quote": {**quote, "ticker": "VHM.VN", "status": "observed", "observed_at": "2026-11-12T11:00:00+07:00"}}
     sizing = evidence(q, book)["metrics"]
     assert sizing["max_buy_quantity_at_reference"]["value"] == 0
     assert sizing["max_odd_lot_shares_at_observed_ask"]["value"] == 47
