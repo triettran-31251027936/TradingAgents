@@ -164,6 +164,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "sources": quant["sources"],
             "financial_reconciliation": quant.get("financial_reconciliation", {}),
             "valuation_reconciliation": quant.get("valuation_reconciliation", {}),
+            "market_risk": quant.get("market_risk"),
             "bank_reconciliation": quant.get("bank_reconciliation", {}),
             "debt_notes": quant.get("debt_notes", {}),
             "earnings_notes": quant.get("earnings_notes", {}),
@@ -398,6 +399,11 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     + cell(loan_notes["scope"]) + "\n\n"
                 )
 
+        market_risk = q.get("market_risk") or {}
+        if market_risk.get("status") == "available":
+            from desktop.benchmark_risk import report as market_risk_report
+
+            text += market_risk_report(market_risk)
         if q.get("bank_reconciliation"):
             text += "\n### Chỉ tiêu ngân hàng\n\nTỷ số kế toán dư nợ/tiền gửi không phải LDR theo quy định NHNN. Tỷ số provider được giữ riêng, có thể mang dấu chi phí/dự phòng âm; phương pháp và cửa sổ tính chưa được đối soát từ thuyết minh. TTM tự tính chỉ dùng các quý liên tiếp đã đối chiếu với báo cáo năm.\n\n"
             credit = q["bank_reconciliation"].get("issuer_credit_quality")

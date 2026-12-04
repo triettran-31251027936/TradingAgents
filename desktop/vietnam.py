@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 81
+VERSION = 82
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1538,6 +1538,14 @@ def load(
                     "sha256": balance["notice_sha256"],
                     "status": "available",
                 })
+        market_risk = None
+        if not prices_only:
+            from desktop.benchmark_risk import evidence as market_risk_evidence
+
+            market_risk = market_risk_evidence(prices, benchmark)
+            market_risk["source_receipts"] = [
+                source for source in sources if source.get("name") in {"prices", "benchmark"}
+            ]
         bundle = {
             "exchange": exchange,
             "company_name": instrument.get("enOrganName") or instrument.get("organName") or ticker,
@@ -1549,6 +1557,7 @@ def load(
             "prices": prices,
             "price_basis": price_basis,
             "benchmark": benchmark,
+            "market_risk": market_risk,
             "history_coverage": {
                 "requested_candles": price_count,
                 "requested_start": history_start,
@@ -1680,7 +1689,7 @@ def capsule(bundle, *, compact=False):
         ]
         if k in bundle
     }
-    for section in ("company_news", "market_snapshot", "latest_financial_statements"):
+    for section in ("company_news", "market_snapshot", "latest_financial_statements", "market_risk"):
         if section in bundle:
             decoded[section] = bundle[section]
     if "company_news" not in decoded:

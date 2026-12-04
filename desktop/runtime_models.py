@@ -227,7 +227,7 @@ class Runtime:
         names = (
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
-            "operating_disclosure", "valuation_reconciliation",
+            "operating_disclosure", "valuation_reconciliation", "market_risk",
         )
         return {
             "role": role,
@@ -344,6 +344,13 @@ class Runtime:
                     "\nlatest_financial_statements supplies the full labelled numeric fields of the "
                     "latest published period per statement and frequency. Use the original tools for "
                     "older periods. Respect publication dates and the stated cash-flow representation.\n"
+                )
+            if (self.quant.get("market_risk") or {}).get("status") == "available":
+                text += (
+                    "\nmarket_risk contains realized close-series returns, drawdown and benchmark regressions "
+                    "from the stated one-year window. Use its shared-date windows and uncertainty alongside "
+                    "the short-window metrics; keep beta and alpha separate from price change, and historical "
+                    "tail loss separate from a forecast or paper account P&L. Risk-free convention is zero.\n"
                 )
             if self.quant.get("operating_disclosure"):
                 text += (
