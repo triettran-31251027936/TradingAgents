@@ -240,7 +240,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
-            "issuer_outlook", "stock_actions", "filings_catalog",
+            "issuer_outlook", "stock_actions", "filings_catalog", "bank_screen",
         )
         return {
             "role": role,
@@ -398,6 +398,15 @@ class Runtime:
                     "value, scenario probabilities or executable prices. Disclose excluded peers and missing medians. "
                     "Industrial enterprise-value DCF from deposit-driven CFO is not a bank valuation.\n"
                 )
+            if (self.quant.get("bank_screen") or {}).get("members"):
+                text += (
+                    "\nBANK STATEMENT SCREEN: bank_screen ranks annual line items in the stated HOSE sample, "
+                    "not the whole Vietnamese banking industry. Distinguish value rank from percent-change rank. "
+                    "Report the fiscal year and eligible denominator. Scale and growth alone cannot establish "
+                    "credit quality, capital adequacy, valuation or an executable order.\n"
+                )
+                if role == "Fundamentals Analyst":
+                    text += "Use screen to retrieve different years, sort orders, fuller ranks or excluded codes.\n"
             if self.quant.get("operating_disclosure"):
                 text += (
                     "\nUse the issuer's comparable nine-month operating results in operating_disclosure, "

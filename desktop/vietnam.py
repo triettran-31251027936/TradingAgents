@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 89
+VERSION = 90
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1752,6 +1752,10 @@ def capsule(bundle, *, compact=False):
         decoded["issuer_outlook"] = bundle["issuer_outlook"]
     if bundle.get("filings_catalog"):
         decoded["filings_catalog"] = bundle["filings_catalog"]
+    if bundle.get("bank_screen"):
+        from desktop.bank_screen import compact as bank_screen_summary
+
+        decoded["bank_screen"] = bank_screen_summary(bundle["bank_screen"], bundle["ticker"])
     if bundle.get("operating_disclosure"):
         decoded["operating_disclosure"] = bundle["operating_disclosure"]
     if bundle.get("debt_notes"):

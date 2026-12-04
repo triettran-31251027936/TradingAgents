@@ -57,8 +57,15 @@ def prepare(
             report_dir=report_library if report_library is not None else cfg.get("results_dir"),
         )
         from desktop.relative_valuation import attach as attach_peer_valuation
+        from desktop.bank_screen import load as load_bank_screen
 
         quant = attach_peer_valuation(quant, cfg["data_cache_dir"], load=vietnam.load)
+        screening = load_bank_screen(quant, cfg["data_cache_dir"])
+        if screening:
+            quant = {**quant, "bank_screen": screening}
+            quant["fingerprint"] = vietnam.digest({
+                key: value for key, value in quant.items() if key not in {"fingerprint", "sources"}
+            })
         tool_vendors = graph.config.get("tool_vendors", {})
         global_news_vendor = tool_vendors.get(
             "get_global_news", graph.config.get("data_vendors", {}).get("news_data", "default")
@@ -175,6 +182,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "financial_reconciliation": quant.get("financial_reconciliation", {}),
             "valuation_reconciliation": quant.get("valuation_reconciliation", {}),
             "relative_valuation": quant.get("relative_valuation"),
+            "bank_screen": quant.get("bank_screen"),
             "market_risk": quant.get("market_risk"),
             "issuer_outlook": quant.get("issuer_outlook", {}),
             "filings_catalog": quant.get("filings_catalog"),
@@ -432,6 +440,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             from desktop.relative_valuation import report as peer_valuation_report
 
             text += peer_valuation_report(relative_valuation)
+        if bank_screen := q.get("bank_screen"):
+            from desktop.bank_screen import report as bank_screen_report
+
+            text += bank_screen_report(bank_screen, q["ticker"])
         market_risk = q.get("market_risk") or {}
         if market_risk.get("status") == "available":
             from desktop.benchmark_risk import report as market_risk_report

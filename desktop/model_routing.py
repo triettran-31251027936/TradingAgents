@@ -189,11 +189,19 @@ def apply_role_models(graph, routes, callbacks=(), runtime=None):
     )
     extensions = {}
     if runtime and runtime.quant:
+        tools = []
         filing_catalog = runtime.quant.get("filings_catalog") or {}
         if filing_catalog.get("filings"):
             from desktop.issuer_filings import tools_for
 
-            extensions["fundamentals_tools"] = tools_for(filing_catalog, graph.config["data_cache_dir"])
+            tools.extend(tools_for(filing_catalog, graph.config["data_cache_dir"]))
+        screening = runtime.quant.get("bank_screen") or {}
+        if screening.get("members"):
+            from desktop.bank_screen import make_tool
+
+            tools.append(make_tool(screening, runtime.quant["ticker"]))
+        if tools:
+            extensions["fundamentals_tools"] = tuple(tools)
     graph.workflow = graph.graph_setup.setup_graph(
         graph.selected_analysts, memory_node=graph._memory_step, **extensions
     )
