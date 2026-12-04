@@ -120,9 +120,17 @@ def test_missing_dated_inputs_cannot_generate_a_buy_or_enter_paper_account(tmp_p
         tmp_path, evidence, runtime, TokenUsage(), UnreachableStore(), "test"
     )
     assert not result["buy_coverage"]["meets_minimum"]
+    assert result["paper_proposal"]["status"] == "NO_ORDER"
+    assert result["decision"]["execution"]["data_gaps"] == result["buy_coverage"]["missing"]
+    assert json.loads((tmp_path / "decision.json").read_text())["execution"]["quantity"] == 0
+
+    # Even an unfiltered Buy from a restored decision cannot get to the ledger.
+    runtime.decision = decision.model_dump(mode="json")
+    result = integration.artifacts(
+        tmp_path, evidence, runtime, TokenUsage(), UnreachableStore(), "test"
+    )
     assert result["paper_proposal"]["status"] == "BLOCKED"
     assert "Không đủ dữ liệu" in result["paper_proposal"]["reason"]
-    assert json.loads((tmp_path / "decision.json").read_text())["execution"]["quantity"] == 0
 
     for section in evidence["statements"].values():
         section["quarters"][0]["publicDate"] = "2026-11-01"

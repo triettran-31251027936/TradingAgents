@@ -202,14 +202,19 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
         if runtime.decision:
             result["decision"] = runtime.decision
             vietnam.write_json(folder / "decision.json", runtime.decision)
+            intent = runtime.decision["execution"]
             coverage = result.get("buy_coverage")
-            if coverage and not coverage["meets_minimum"] and runtime.decision["execution"]["action"] != "Sell":
+            if intent["action"] == "Buy" and coverage and not coverage["meets_minimum"]:
                 result["paper_proposal"] = {
                     "status": "BLOCKED",
                     "reason": "Không đủ dữ liệu để xét mua: " + "; ".join(coverage["missing"]),
                 }
             elif store:
-                if blocking:
+                if intent["action"] == "Hold":
+                    result["paper_proposal"] = {
+                        "status": "NO_ORDER", "reason": intent["rationale"], "decision": runtime.decision,
+                    }
+                elif blocking:
                     result["paper_proposal"] = {
                         "status": "BLOCKED",
                         "reason": "Báo cáo chưa đầy đủ do giới hạn output ở: "
