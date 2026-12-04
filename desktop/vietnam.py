@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 82
+VERSION = 83
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -735,6 +735,7 @@ def load(
     refresh=False,
     session=None,
     prices_only=False,
+    multiples_only=False,
     price_history_limit=None,
     news_article_limit=20,
     global_news_article_limit=10,
@@ -748,7 +749,10 @@ def load(
         not prices_only or type(price_history_limit) is not int or not 2 <= price_history_limit <= 600
     ):
         raise ValueError("A bounded price history requires prices_only and 2–600 candles")
-    price_count = (price_history_limit or 600) if prices_only else 1500
+    if prices_only and multiples_only:
+        raise ValueError("Choose one bounded Vietnam-data mode")
+    full_analysis = not prices_only and not multiples_only
+    price_count = 60 if multiples_only else (price_history_limit or 600) if prices_only else 1500
     if type(news_article_limit) is not int or news_article_limit < 1:
         raise ValueError("news_article_limit must be a positive integer")
     if (
@@ -758,14 +762,13 @@ def load(
         or global_news_lookback_days < 0
     ):
         raise ValueError("Global news requires positive article limit and nonnegative lookback")
-    path = folder / (
-        f"{ticker}_{asof}_v{VERSION}"
-        + (
-            ("_prices.json" if price_history_limit is None else f"_prices{price_count}.json")
-            if prices_only
-            else f"_news{news_article_limit}_global{global_news_article_limit}x{global_news_lookback_days}.json"
-        )
-    )
+    if prices_only:
+        suffix = "_prices" if price_history_limit is None else f"_prices{price_count}"
+    elif multiples_only:
+        suffix = "_multiples"
+    else:
+        suffix = f"_news{news_article_limit}_global{global_news_article_limit}x{global_news_lookback_days}"
+    path = folder / f"{ticker}_{asof}_v{VERSION}{suffix}.json"
     with LOCK, ExitStack() as requests_scope:
         if (
             path.exists()
@@ -830,7 +833,7 @@ def load(
                 return corrected
             return None
 
-        history_start = None if prices_only else (pd.Timestamp(asof) - pd.DateOffset(years=5)).date().isoformat()
+        history_start = (pd.Timestamp(asof) - pd.DateOffset(years=5)).date().isoformat() if full_analysis else None
         price_observed_at = datetime.now(TZ)
         prices = normalize_prices(
             fetch(
@@ -907,10 +910,10 @@ def load(
         news_start = (date.fromisoformat(asof) - timedelta(days=7)).isoformat()
         news, news_coverage = (
             ([], {})
-            if prices_only
+            if not full_analysis
             else collect_news(fetch, ticker, news_start, asof, news_article_limit)
         )
-        if not prices_only and ticker == "PLX":
+        if full_analysis and ticker == "PLX":
             from desktop import petrolimex_news
 
             issuer_session = requests_scope.enter_context(requests.Session())
@@ -922,7 +925,7 @@ def load(
             warnings.extend(receipt["warnings"])
             warnings.extend(receipt["table_warnings"])
             news, news_coverage = petrolimex_news.combine(news, news_coverage, disclosed, receipt)
-        if not prices_only and (ticker == "VIC" or not news):
+        if full_analysis and (ticker == "VIC" or not news):
             from desktop import company_news
 
             news_session = requests_scope.enter_context(requests.Session())
@@ -937,7 +940,7 @@ def load(
             )
         benchmark_raw = (
             {}
-            if prices_only
+            if not full_analysis
             else fetch(
                 "benchmark",
                 CHART,
@@ -972,7 +975,8 @@ def load(
                 ("balance", "BALANCE_SHEET"),
                 ("cash", "CASH_FLOW"),
             ]:
-                fetch(name, f"{FINANCE}/{ticker}/financial-statement?section={section}")
+                if name != "cash" or not multiples_only:
+                    fetch(name, f"{FINANCE}/{ticker}/financial-statement?section={section}")
         book = statements(raw, metadata, asof)
         valuation_raw = (
             {} if prices_only else fetch("valuation", f"{FINANCE}/{ticker}/statistics-financial")
@@ -1046,7 +1050,7 @@ def load(
             and exchange in {"HOSE", "HNX", "UPCOM"}
         )
         if not prices_only and "status" not in price_basis and (
-            just_closed or treasury_rollforward or (registry or {}).get("stock_dividend_listing")
+            multiples_only or just_closed or treasury_rollforward or (registry or {}).get("stock_dividend_listing")
         ):
             prices, basis = anchor_completed_prices(prices)
             price_basis.update(basis)
@@ -1071,6 +1075,18 @@ def load(
                 else "Vietcap OHLCV"
             ),
         )
+        if multiples_only:
+            from desktop.relative_valuation import PEER_METRICS
+
+            bundle = _safe({
+                "ticker": ticker + ".VN", "analysis_date": asof, "prices": prices[-1:],
+                "price_observed_at": price_observed_at.isoformat(), "price_basis": price_basis,
+                "company_profile": company_profile, "valuation_reconciliation": valuation_proof,
+                "metrics": {name: metrics[name] for name in PEER_METRICS if name in metrics},
+                "sources": sources, "warnings": warnings,
+            })
+            write_json(path, bundle)
+            return bundle
         if not prices_only and prices[-1]["date"] == asof:
             from desktop.valuation import PROVIDER_OBSERVATIONS, replay_provider_observations
 
@@ -1689,7 +1705,7 @@ def capsule(bundle, *, compact=False):
         ]
         if k in bundle
     }
-    for section in ("company_news", "market_snapshot", "latest_financial_statements", "market_risk"):
+    for section in ("company_news", "market_snapshot", "latest_financial_statements", "market_risk", "relative_valuation"):
         if section in bundle:
             decoded[section] = bundle[section]
     if "company_news" not in decoded:

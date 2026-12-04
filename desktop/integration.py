@@ -54,6 +54,9 @@ def prepare(
             global_news_lookback_days=cfg.get("global_news_lookback_days", 7),
             report_dir=report_library if report_library is not None else cfg.get("results_dir"),
         )
+        from desktop.relative_valuation import attach as attach_peer_valuation
+
+        quant = attach_peer_valuation(quant, cfg["data_cache_dir"], load=vietnam.load)
         tool_vendors = graph.config.get("tool_vendors", {})
         global_news_vendor = tool_vendors.get(
             "get_global_news", graph.config.get("data_vendors", {}).get("news_data", "default")
@@ -164,6 +167,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "sources": quant["sources"],
             "financial_reconciliation": quant.get("financial_reconciliation", {}),
             "valuation_reconciliation": quant.get("valuation_reconciliation", {}),
+            "relative_valuation": quant.get("relative_valuation"),
             "market_risk": quant.get("market_risk"),
             "bank_reconciliation": quant.get("bank_reconciliation", {}),
             "debt_notes": quant.get("debt_notes", {}),
@@ -399,6 +403,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     + cell(loan_notes["scope"]) + "\n\n"
                 )
 
+        if relative_valuation := q.get("relative_valuation"):
+            from desktop.relative_valuation import report as peer_valuation_report
+
+            text += peer_valuation_report(relative_valuation)
         market_risk = q.get("market_risk") or {}
         if market_risk.get("status") == "available":
             from desktop.benchmark_risk import report as market_risk_report

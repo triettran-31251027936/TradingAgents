@@ -227,7 +227,7 @@ class Runtime:
         names = (
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
-            "operating_disclosure", "valuation_reconciliation", "market_risk",
+            "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation",
         )
         return {
             "role": role,
@@ -351,6 +351,14 @@ class Runtime:
                     "from the stated one-year window. Use its shared-date windows and uncertainty alongside "
                     "the short-window metrics; keep beta and alpha separate from price change, and historical "
                     "tail loss separate from a forecast or paper account P&L. Risk-free convention is zero.\n"
+                )
+            if self.quant.get("relative_valuation"):
+                text += (
+                    "\nBANK PEER VALUATION: Use relative_valuation for same-session and same-quarter comparisons. "
+                    "Explain the selected peers and use P/B with ROE and credit quality. The high, median and low "
+                    "P/B scenarios hold the target's book value fixed and describe market pricing, not intrinsic "
+                    "value, scenario probabilities or executable prices. Disclose excluded peers and missing medians. "
+                    "Industrial enterprise-value DCF from deposit-driven CFO is not a bank valuation.\n"
                 )
             if self.quant.get("operating_disclosure"):
                 text += (
