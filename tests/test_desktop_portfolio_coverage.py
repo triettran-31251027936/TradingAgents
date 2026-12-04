@@ -325,6 +325,41 @@ def test_bid_depreciation_requires_published_sources_and_the_matching_financial_
     assert len(observed) == 3
 
 
+def test_bid_capital_and_ownership_use_independent_verified_filings(tmp_path, monkeypatch):
+    from desktop import bank_metrics
+
+    latest = {"balance_period": [2026, 3]}
+    requested = []
+
+    def verify(filing, *_args, **_kwargs):
+        requested.append(filing)
+
+    monkeypatch.setattr(bank_metrics, "verified_document", verify)
+    load = bank_metrics.bid_capital_and_ownership
+    assert load("VCB", "2026-12-04", tmp_path, latest) == ({}, [], [])
+    assert load("BID", "2026-12-04", tmp_path, {"balance_period": [2026, 4]}) == ({}, [], [])
+    assert load("BID", "2026-10-29", tmp_path, latest) == ({}, [], [])
+    assert not requested
+    early, _, _ = load("BID", "2026-11-10", tmp_path, latest)
+    assert len(early) == 3 and len(requested) == 1
+    assert all(m["source"].endswith("#page=10") for m in early.values())
+    assert sum(m["value"] for m in early.values()) == pytest.approx(1)
+    current, sources, errors = load("BID", "2026-12-04", tmp_path, latest)
+    assert len(current) == 8 and len(sources) == 2 and not errors
+    assert current["bank_issuer_car_consolidated"]["value"] == 0.1013
+    assert current["bank_issuer_tier1_ratio"]["value"] == 0.0714
+    assert current["bank_issuer_npl_circular31_bank_only"]["value"] == 0.0158
+    assert all(m["asof"] == "2026-09-30" for m in current.values())
+
+    def fail_call(filing, *_args, **_kwargs):
+        if filing == bank_metrics.BID_EARNINGS_CALL_Q3_2026:
+            raise ValueError("Source edition changed")
+
+    monkeypatch.setattr(bank_metrics, "verified_document", fail_call)
+    partial, sources, errors = load("BID", "2026-12-04", tmp_path, latest)
+    assert partial == early and len(sources) == len(errors) == 1
+
+
 def test_vcb_depreciation_uses_fy_and_two_same_basis_nine_month_columns(tmp_path, monkeypatch):
     from desktop import depreciation_notes
 

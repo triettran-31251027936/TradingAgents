@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import requests
+
 from desktop.financial_metrics import number, period, ttm
 from desktop.issuer_governance import verified_document
 
@@ -41,6 +43,67 @@ PROVIDER = {
     "bank_provider_npl_coverage_signed_observed": "loansLossReservesToNPLs",
     "bank_provider_loan_allowance_ratio_observed": "loansLossReserveToLoans",
 }
+BID_EARNINGS_CALL_Q3_2026 = {
+    "name": "BIDV · Cập nhật kết quả kinh doanh 9 tháng 2026",
+    "url": (
+        "https://bidv.com.vn/wps/wcm/connect/29a5e3d3-40a5-422f-95d7-7d52ed91855a/"
+        "BIDV%2B-%2BEarnings%2BCall%2B9M2026.pdf?MOD=AJPERES"
+    ),
+    "event_source": "https://bidv.com.vn/vn/quan-he-nha-dau-tu/lich-su-kien/",
+    "sha256": "f1d0ecf11441c6bd0ad18b64281ace12a872ece6afd9564e5e866f7f63b7ff41",
+    "published": "2026-11-11",
+    "period_end": "2026-09-30",
+    "pdf_pages": [5, 10, 13, 20],
+}
+
+
+def bid_capital_and_ownership(ticker, asof, cache_dir, proof):
+    from desktop.depreciation_notes import BID_Q3_2026
+
+    metrics, sources, warnings = {}, [], []
+    if ticker != "BID" or proof.get("balance_period") != [2026, 3]:
+        return metrics, sources, warnings
+    ownership = {
+        key: BID_Q3_2026[key] for key in ("url", "sha256", "published", "period_end")
+    } | {"name": "BIDV · Thuyết minh I.2 về cơ cấu vốn", "pdf_pages": [10]}
+    capital_vnd = 77_782_294_730_000
+    stakes_vnd = {
+        "state_charter_capital_share": 59_684_313_650_000,
+        "hana_charter_capital_share": 11_054_299_390_000,
+        "other_charter_capital_share": 7_043_681_690_000,
+    }
+    if sum(stakes_vnd.values()) != capital_vnd:
+        raise ValueError("BIDV disclosed charter-capital components do not balance")
+    ownership_fields = {
+        field: (
+            amount / capital_vnd, "fraction", 10,
+            f"Thuyết minh I.2: {amount} VND / {capital_vnd} VND vốn điều lệ. Phân nhóm sở hữu doanh nghiệp, chưa xác định free float.",
+        )
+        for field, amount in stakes_vnd.items()
+    }
+    call_fields = {
+        "car_consolidated": (0.1013, "fraction", 20, "CAR hợp nhất do BIDV công bố tại cuối quý; tăng khoảng 80 điểm cơ bản so với cuối 2025."),
+        "tier1_ratio": (0.0714, "fraction", 20, "Tỷ lệ vốn cấp 1 được trình bày cùng CAR, so với 6,49% cuối 2025."),
+        "casa_customer_deposits": (0.199, "fraction", 10, "Tỷ trọng tiền gửi không kỳ hạn trong cơ cấu tiền gửi khách hàng do BIDV trình bày, so với 21,1% cuối 2025."),
+        "nim_disclosed": (0.021, "fraction", 5, "NIM của BIDV trong bảng so sánh 9 tháng; chưa tự kiểm chứng cửa sổ bình quân hoặc quy đổi năm."),
+        "npl_circular31_bank_only": (0.0158, "fraction", 13, "Tỷ lệ nợ nhóm 3–5 riêng ngân hàng theo Thông tư 31 như BIDV công bố; mẫu số rộng hơn dư nợ khách hàng hợp nhất."),
+    }
+    for filing, fields in ((ownership, ownership_fields), (BID_EARNINGS_CALL_Q3_2026, call_fields)):
+        if filing["published"] > asof:
+            continue
+        try:
+            verified_document(filing, cache_dir, max_bytes=20_000_000)
+        except (OSError, ValueError, requests.RequestException) as exc:
+            warnings.append(f"{filing['name']}: {type(exc).__name__}")
+            continue
+        sources.append({**filing, "status": "verified"})
+        for name, (value, unit, page, formula) in fields.items():
+            metrics[f"bank_issuer_{name}"] = {
+                "value": value, "unit": unit, "status": "available",
+                "formula": formula, "source": f"{filing['url']}#page={page}",
+                "asof": filing["period_end"], "published": filing["published"],
+            }
+    return metrics, sources, warnings
 
 
 def bid_credit_quality(ticker, asof, cache_dir, proof, metrics):

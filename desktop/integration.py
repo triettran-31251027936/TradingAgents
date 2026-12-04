@@ -433,6 +433,28 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     "\nPhạm vi gồm cho vay khách hàng hợp nhất. Tỷ lệ bao phủ dùng tổng dự phòng chung và cụ thể. "
                     f"[Thuyết minh phân loại nợ]({url}#page=21) · [Thuyết minh dự phòng]({url}#page=22)\n\n"
                 )
+            labels = {
+                "car_consolidated": "Tỷ lệ an toàn vốn hợp nhất (CAR)",
+                "tier1_ratio": "Tỷ lệ vốn cấp 1",
+                "casa_customer_deposits": "CASA trong cơ cấu tiền gửi khách hàng",
+                "nim_disclosed": "NIM theo công bố BIDV",
+                "npl_circular31_bank_only": "Nợ xấu riêng ngân hàng theo Thông tư 31",
+                "state_charter_capital_share": "Tỷ trọng vốn điều lệ của Nhà nước",
+                "hana_charter_capital_share": "Tỷ trọng vốn điều lệ của KEB Hana",
+                "other_charter_capital_share": "Tỷ trọng vốn điều lệ của nhóm còn lại",
+            }
+            disclosed = [
+                (label, metric)
+                for name, label in labels.items()
+                if (metric := q["metrics"].get(f"bank_issuer_{name}"))
+            ]
+            if disclosed:
+                text += "\n#### Vốn, nguồn huy động và cơ cấu cổ đông BIDV\n\n"
+                text += "| Chỉ tiêu | Giá trị | Kỳ số liệu | Nguồn |\n|---|---:|---|---|\n"
+                for label, metric in disclosed:
+                    value = f"{metric['value']:.2%}".replace(".", ",")
+                    text += f"| {label} | {value} | {metric['asof']} | [Công bố {metric['published']}]({metric['source']}) |\n"
+                text += "\nNhóm cổ đông còn lại là tỷ trọng vốn điều lệ theo thuyết minh. Mức free float chưa được xác minh.\n\n"
         text += "| Metric | Value | Unit | As of | Formula / source |\n|---|---:|---|---|---|\n"
         for name, m in q["metrics"].items():
             values = (

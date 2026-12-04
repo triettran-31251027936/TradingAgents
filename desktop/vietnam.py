@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 84
+VERSION = 85
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1115,7 +1115,7 @@ def load(
                     "observed_at": saved["observed_at"],
                     "sha256": saved["source_sha256"],
                 })
-        from desktop.bank_metrics import bid_credit_quality, extend as extend_bank
+        from desktop.bank_metrics import bid_capital_and_ownership, bid_credit_quality, extend as extend_bank
 
         def bank_add(name, value, unit, formula, source, stamp):
             metrics[name] = {
@@ -1174,6 +1174,10 @@ def load(
                         bank_add(f"bank_issuer_{name}", row[name], unit, formula,
                                  f"{filing['url']}#page={source_page}", row["asof"])
                         metrics[f"bank_issuer_{name}"]["published"] = filing["published"]
+            disclosed, receipts, disclosure_warnings = bid_capital_and_ownership(ticker, asof, cache_dir, bank_proof)
+            metrics.update(disclosed)
+            sources.extend(receipts)
+            warnings.extend(disclosure_warnings)
         missing = missing_metrics(metrics)
         debt_notes = {}
         if not prices_only:

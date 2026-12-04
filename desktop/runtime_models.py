@@ -397,6 +397,13 @@ class Runtime:
                         "two disclosed period ends. Loan groups 3–5 are NPL; reported general plus specific "
                         "allowances are positive amounts for coverage. Never infer provision adequacy from coverage alone.\n"
                     )
+                if "bank_issuer_car_consolidated" in self.quant["metrics"]:
+                    text += (
+                        "BIDV issuer disclosures distinguish consolidated capital adequacy and Tier 1 from "
+                        "accounting ratios, and Circular 31 bank-only NPL from consolidated customer-loan NPL. "
+                        "Use dated CASA and disclosed NIM in their stated scopes. Charter-capital shares describe "
+                        "issuer ownership categories; other holders' stake does not establish free float.\n"
+                    )
             if self.quant.get("share_registry"):
                 text += "\nSHARE BASIS: VSDC registered shares alone are NOT outstanding shares or free float. derived_from_reconciled_share_snapshot uses the canonical close, current registration/broker counts and reported charter/zero treasury/zero preferred. A later registration requires a validated stock_dividend_bridge. derived_from_dated_registration_notice uses the separately anchored historical close and the dated VSDC notice matched to reported charter/zero treasury/zero preferred. A stock_dividend_bridge, when present, adds the sole dated VSDC stock dividend to the shares reconciled at statement period-end after verifying the issuer capital change and its publication date; it does not increase reported total equity. This basis does not use current broker counts. State the financial-statement period and latest-reported share basis; undisclosed later buybacks are not ruled out. A provider quote mismatch remains visible and provider P/E/P/B cannot be substituted for the calculated ratios.\n"
             if self.quant.get("valuation_reconciliation", {}).get("registered_share_reconciliation", {}).get("treasury_rollforward"):
