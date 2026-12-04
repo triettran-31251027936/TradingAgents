@@ -214,7 +214,13 @@ class Runtime:
             from desktop.portfolio_risk import DECISION_ROLES
 
             if role in DECISION_ROLES:
-                return {**self.quant, "portfolio_risk": self.portfolio_risk}
+                risk = self.portfolio_risk
+                if "optimization" in risk and role not in {"Trader", "Portfolio Manager"}:
+                    risk = {
+                        **risk,
+                        "optimization": {k: v for k, v in risk["optimization"].items() if k != "frontier"},
+                    }
+                return {**self.quant, "portfolio_risk": risk}
         return self.quant
 
     def _verify_input(self, role, value, serialized):
@@ -328,7 +334,9 @@ class Runtime:
                     "\nPORTFOLIO RISK: Use the shared-session covariance and risk contributions for the "
                     "equity holdings together. The calculation excludes cash and is based on rebalancing "
                     "daily at fixed weights. Do not label it realized account performance. If unavailable, "
-                    "do not infer portfolio risk from the stock's standalone VaR.\n"
+                    "do not infer portfolio risk from the stock's standalone VaR. Optimization scenarios "
+                    "use estimated weights on shared historical data. Do not use those weights as order "
+                    "sizes or treat the candidate as a current holding.\n"
                 )
             coverage = portfolio_buy_coverage(self.quant)
             if not coverage["meets_minimum"]:

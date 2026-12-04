@@ -5,7 +5,7 @@ from math import isfinite
 import pandas as pd
 import requests
 
-from desktop import benchmark_risk, vietnam
+from desktop import benchmark_risk, portfolio_optimization, vietnam
 from tradingagents.dataflows.errors import NoMarketDataError
 
 UPSTREAM = "https://github.com/TauricResearch/TradingAgents/blob/121265d18d467ac717f7af99cb0d669c15d2e73c/src/compute/portfolio.ts"
@@ -114,10 +114,29 @@ def evidence(bundle, portfolio, cache_dir, *, load):
             "by_weight": float(1 / weights.pow(2).sum()),
             "by_risk": float(1 / shares.pow(2).sum()) if shares is not None else None,
         },
+        "optimization": allocation_scenarios(closes, bundle),
         "sources": {
             **receipts,
             "VNINDEX.VN": next((row for row in bundle.get("sources", ()) if row.get("name") == "benchmark"), {}),
         },
+    }
+
+
+def allocation_scenarios(closes, bundle):
+    ticker = bundle["ticker"]
+    candidate = None
+    if ticker not in closes:
+        quote = benchmark_risk._closes(bundle["prices"]).loc[closes.index[0]:closes.index[-1]]
+        if quote.empty or quote.index[-1] != closes.index[-1] or quote.index.has_duplicates or not all(
+            isfinite(value) and value > 0 for value in quote
+        ):
+            return {"status": "unavailable", "reason": "Thiếu chuỗi giá hợp lệ của mã đang cân nhắc."}
+        closes = closes.join(quote.rename(ticker), how="inner")
+        candidate = ticker
+    daily = closes.pct_change(fill_method=None).iloc[1:]
+    return {
+        **portfolio_optimization.scenarios(daily, opening_date=closes.index[0]),
+        "candidate_ticker": candidate,
     }
 
 
@@ -153,4 +172,33 @@ def report(result):
     for ticker, row in zip(labels, correlation["matrix"], strict=True):
         cells = ["—" if value is None else f"{value:.3f}" for value in row]
         text += f"| {ticker} | " + " | ".join(cells) + " |\n"
-    return text + f"\n[Phương pháp TradingAgents]({result['upstream_method']})\n\n"
+    text += f"\n[Phương pháp TradingAgents]({result['upstream_method']})\n\n"
+    if (optimization := result.get("optimization")) is None:
+        return text
+    text += "\n#### Kịch bản phân bổ theo dữ liệu lịch sử\n\n"
+    if optimization["status"] != "available":
+        return text + optimization["reason"] + "\n\n"
+    if candidate := optimization["candidate_ticker"]:
+        text += f"Kịch bản có thêm **{candidate}** để đánh giá khả năng đưa vào danh mục.\n\n"
+    text += (
+        f"Ước tính trên **{optimization['returns']} lợi suất chung** đến **{optimization['to']}**. "
+        "Sharpe và đường biên hiệu quả phụ thuộc vào lợi suất trung bình của giai đoạn này. "
+        f"Giả định lãi suất phi rủi ro **{percent(optimization['risk_free_annual_pct'] / 100)} mỗi năm**. "
+        "Các tỷ trọng chỉ dùng để so sánh, chưa tính tiền mặt, phí hay quy cách đặt lệnh.\n\n"
+        "| Phương pháp | Tỷ trọng giả định | Lợi suất năm hóa | Biến động năm hóa | Sharpe |\n"
+        "|---|---|---:|---:|---:|\n"
+    )
+
+    def scenario_row(label, entry):
+        if "reason" in entry:
+            return f"| {label} | {entry['reason']} | — | — | — |\n"
+        weights = ", ".join(f"{ticker} {percent(weight)}" for ticker, weight in entry["weights"].items())
+        sharpe = entry["sharpe"]
+        sharpe_text = f"{sharpe:.3f}" if sharpe is not None else "—"
+        return f"| {label} | {weights} | {percent(entry['annualized_mean'])} | {percent(entry['annualized_volatility'])} | {sharpe_text} |\n"
+
+    for method, entry in optimization["methods"].items():
+        text += scenario_row(portfolio_optimization.LABELS[method], entry)
+    for idx, entry in enumerate(optimization["frontier"], 1):
+        text += scenario_row(f"Đường biên {idx}", entry)
+    return text + f"\n[Thuật toán tối ưu TradingAgents]({optimization['upstream_method']})\n\n"

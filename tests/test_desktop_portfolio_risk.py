@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from langchain_core.messages import HumanMessage
 
-from desktop import integration, portfolio_risk, vietnam
+from desktop import integration, portfolio_optimization, portfolio_risk, vietnam
 from desktop.runtime_models import request_messages
 from tradingagents.portfolio import PortfolioContext
 
@@ -90,3 +90,43 @@ def test_unmoving_holdings_have_no_defined_variance_contribution(tmp_path):
     assert proof["effective_holdings"] == {"by_weight": 2.0, "by_risk": None}
     assert proof["correlation"]["matrix"] == [[None, None], [None, None]]
     assert all(row["variance_share"] is None for row in proof["holdings"])
+
+
+def test_candidate_has_no_weight_in_current_held_portfolio(tmp_path):
+    bid = _bundle("BID.VN", [-0.01, 0.01] * 90)
+    vic = _bundle("VIC.VN", [-0.02, 0.03] * 90)
+    proof = portfolio_risk.evidence(
+        bid, _positions("VIC.VN"), tmp_path, load=lambda *_a, **_kw: vic,
+    )
+    assert len(proof["holdings"]) == 1 and proof["holdings"][0]["ticker"] == "VIC.VN"
+    optimization = proof["optimization"]
+    assert optimization["candidate_ticker"] == "BID.VN"
+    assert len(optimization["frontier"]) == 5
+    parity = optimization["methods"]["risk_parity"]["variance_shares"]
+    assert parity == pytest.approx({"VIC.VN": 0.5, "BID.VN": 0.5})
+    assert "Kịch bản có thêm **BID.VN**" in portfolio_risk.report(proof)
+
+
+def test_allocation_cap_applies_to_frontier_and_sharpe_not_risk_parity():
+    days = pd.date_range("2026-01-02", periods=80).strftime("%Y-%m-%d")
+    positive = pd.DataFrame({
+        "BID.VN": [-0.02, 0.04, 0.01, 0.05] * 20,
+        "VIC.VN": [0.001, -0.002, 0.001, -0.002] * 20,
+        "VHM.VN": [-0.01, 0.01, 0.012, 0.018] * 20,
+    }, index=days)
+    answer = portfolio_optimization.scenarios(positive, opening_date="2026-01-01", max_weight=0.4)
+    assert answer["status"] == "available"
+    points = answer["frontier"] + [answer["methods"][name] for name in ("min_variance", "max_sharpe")]
+    for point in points:
+        assert sum(point["weights"].values()) == pytest.approx(1)
+        assert all(0 <= weight <= 0.4 + 1e-12 for weight in point["weights"].values())
+    assert all(value == pytest.approx(1 / 3) for value in answer["methods"]["risk_parity"]["variance_shares"].values())
+    assert portfolio_optimization.scenarios(positive, opening_date="2026-01-01", max_weight=0.3)["status"] == "unavailable"
+    evidence = portfolio_optimization.scenarios(positive - 0.03, opening_date="2026-01-01")
+    assert evidence["status"] == "available" and "reason" in evidence["methods"]["max_sharpe"]
+    limited = portfolio_optimization.scenarios(
+        positive, opening_date="2026-01-01", risk_free_annual_pct=3.5, frontier_points=1,
+    )
+    assert limited["frontier"] == [limited["methods"]["min_variance"]]
+    point = limited["methods"]["min_variance"]
+    assert point["sharpe"] == pytest.approx((point["annualized_mean"] - 0.035) / point["annualized_volatility"])
