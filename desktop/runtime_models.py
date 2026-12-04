@@ -240,7 +240,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
-            "issuer_outlook",
+            "issuer_outlook", "stock_actions",
         )
         return {
             "role": role,
@@ -459,6 +459,16 @@ class Runtime:
                     "The ratio is issued divided by held. State the publication and record dates and any eligible share class. "
                     "A notice verifies the entitlement terms only. Verify registration separately. "
                     "For cash yield use the reconciled cash-dividend metric.\n"
+                )
+            if (self.quant.get("stock_actions") or {}).get("records"):
+                text += (
+                    "\nEX-DATE: stock_actions supplies the exchange's ex-date separately from the record date "
+                    "and identifies which side of that date the completed quote belongs to. "
+                    "The announced ratio and proposed issuance do not verify registered or credited shares. "
+                    "Across the ex-date compare prices, EPS, targets and historical risk on a documented common "
+                    "share basis; the notice does not establish whether the provider adjusted prior candles. "
+                    "On or after the ex-date, a completed quote from before the ex-date cannot support "
+                    "an executable buy or sell. Keep the investment opinion distinct from the executable action.\n"
                 )
             if self.quant.get("valuation_reconciliation", {}).get("provider_comparison_at_reported_price"):
                 text += (

@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 87
+VERSION = 88
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1478,8 +1478,9 @@ def load(
             warnings.extend(market_news.get("warnings", []))
             sources.extend(market_news.get("sources", []))
         cash_dividend_evidence = None
+        stock_action_evidence = None
         if not prices_only:
-            from desktop import cash_dividends
+            from desktop import cash_dividends, stock_actions
 
             cash_dividend_evidence = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
             metrics.update(cash_dividends.metrics(cash_dividend_evidence))
@@ -1558,6 +1559,13 @@ def load(
                     "sha256": balance["notice_sha256"],
                     "status": "available",
                 })
+            stock_action_evidence = stock_actions.load(
+                ticker + ".VN", asof, prices[-1]["date"], datetime.now(TZ),
+                cache_dir, cash_dividend_evidence,
+            )
+            if stock_action_evidence:
+                sources.extend(stock_action_evidence.get("sources", ()))
+                warnings.extend(stock_action_evidence.get("warnings", ()))
         issuer_outlook = {}
         market_risk = None
         if not prices_only:
@@ -1615,6 +1623,7 @@ def load(
             "earnings_notes": earnings_notes,
             "operating_disclosure": operating_disclosure,
             "cash_dividends": cash_dividend_evidence,
+            "stock_actions": stock_action_evidence,
             "missing": missing,
             "warnings": warnings,
             "news": news,
@@ -1729,6 +1738,8 @@ def capsule(bundle, *, compact=False):
             decoded["company_news"] = {"items": attributed_news}
     if bundle.get("cash_dividends"):
         decoded["cash_dividends"] = bundle["cash_dividends"]
+    if bundle.get("stock_actions"):
+        decoded["stock_actions"] = bundle["stock_actions"]
     if bundle.get("earnings_notes"):
         decoded["earnings_notes"] = bundle["earnings_notes"]
     if bundle.get("issuer_outlook"):

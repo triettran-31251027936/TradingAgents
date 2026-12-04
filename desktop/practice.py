@@ -19,6 +19,7 @@ import pandas as pd
 from desktop.market_board import phase
 from desktop.market_calendar import retired_venue, trading_day
 from desktop.paper import Store, VNCommission, _utc, validate_order
+from desktop.stock_actions import ex_date_crossed
 from desktop.vietnam import digest
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -288,6 +289,12 @@ class PracticeStore(Store):
             raise ValueError("Chưa xác minh được sàn Việt Nam.")
         if retired_venue(date.fromisoformat(today), exchange):
             raise ValueError("Cổ phiếu niêm yết HNX đã dừng giao dịch trên sàn cũ. Cần xác minh sàn mới.")
+        quote = bundle["prices"][-1]
+        if ex_date := ex_date_crossed(bundle.get("stock_actions"), bundle["ticker"], today, quote["date"]):
+            raise ValueError(
+                f"Giá đóng cửa {quote['date']} thuộc kỳ trước ngày giao dịch không hưởng quyền {ex_date}. "
+                "Cần chạy lại phân tích với giá đóng cửa từ ngày không hưởng quyền để tạo đề xuất."
+            )
         with nullcontext(db) if db is not None else self.connect() as db:
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
@@ -306,8 +313,8 @@ class PracticeStore(Store):
                 "exchange": exchange,
                 "asof": today,
                 "analysis_date": bundle["analysis_date"],
-                "quote_date": bundle["prices"][-1]["date"],
-                "reference_close": bundle["prices"][-1]["close"],
+                "quote_date": quote["date"],
+                "reference_close": quote["close"],
                 "quote_fingerprint": bundle["fingerprint"],
                 "rationale": intent["rationale"],
                 "data_gaps": intent["data_gaps"],

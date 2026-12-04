@@ -182,6 +182,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "earnings_notes": quant.get("earnings_notes", {}),
             "operating_disclosure": quant.get("operating_disclosure", {}),
             "cash_dividends": quant.get("cash_dividends", {}),
+            "stock_actions": quant.get("stock_actions"),
         }
     if runtime:
         incomplete = dict(runtime.incomplete_roles)
@@ -543,6 +544,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     )
                 if rights.get("status") == "partial":
                     text += "\nNguồn chỉ bao phủ một phần thông báo.\n"
+        if q.get("stock_actions"):
+            from desktop.stock_actions import report as stock_actions_report
+
+            text += stock_actions_report(q["stock_actions"])
         news_coverage = q.get("news_coverage")
         if news_coverage:
             text += (
