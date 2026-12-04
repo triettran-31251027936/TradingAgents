@@ -37,9 +37,11 @@ def prepare(
     quant = None
     store = None
     book = None
+    portfolio_risk = None
     # This key belongs to one prepared run, never to persistent user settings.
     graph.config.pop("desktop_paper_context_fingerprint", None)
     graph.config.pop("desktop_portfolio_coverage_version", None)
+    graph.config.pop("desktop_portfolio_risk_fingerprint", None)
     if cfg.get("desktop_vietnam", {}).get("enabled") and vietnam.is_vietnam(ticker):
         emit(
             "progress",
@@ -106,6 +108,11 @@ def prepare(
                     for t, p in book["positions"].items()
                 ],
             )
+        if portfolio is not None:
+            from desktop.portfolio_risk import evidence as portfolio_risk_evidence
+
+            portfolio_risk = portfolio_risk_evidence(quant, portfolio, cfg["data_cache_dir"], load=vietnam.load)
+            graph.config["desktop_portfolio_risk_fingerprint"] = vietnam.digest(portfolio_risk)
         emit(
             "quantitative",
             {
@@ -123,7 +130,7 @@ def prepare(
             },
         )
     runtime = (
-        Runtime(cfg, quant=quant, book=book, emit=emit, preflight=True)
+        Runtime(cfg, quant=quant, book=book, portfolio_risk=portfolio_risk, emit=emit, preflight=True)
         if quant
         or cfg.get("desktop_usage", {}).get("enabled")
         or cfg.get("desktop_budget", {}).get("enabled")
@@ -189,6 +196,8 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
         result["news_tool_receipts"] = list(runtime.news_tool_receipts.values())
         result["market_tool_receipts"] = list(runtime.market_tool_receipts.values())
         result["account_metrics"] = runtime.account_metrics
+        if runtime.portfolio_risk:
+            result["portfolio_risk"] = runtime.portfolio_risk
         vietnam.write_json(folder / "handoffs.json", runtime.handoffs)
         result["paid_budget"] = runtime.paid_budget.summary()
         if runtime.provider_preflight and runtime.provider_preflight.receipt:
@@ -792,6 +801,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             text += "| " + " | ".join(map(cell, values)) + " |\n"
         text += "\nSố mục của get_global_news chỉ tính mẫu RSS VnEconomy. Bảng ghi dữ liệu đưa vào lượt gọi News Analyst.\n"
     d = result.get("decision")
+    if portfolio_risk := result.get("portfolio_risk"):
+        from desktop.portfolio_risk import report as portfolio_risk_report
+
+        text += portfolio_risk_report(portfolio_risk)
     account = result.get("account_metrics") or {}
     if account.get("status") == "available":
         quote = account.get("odd_lot_quote")

@@ -1709,7 +1709,7 @@ def capsule(bundle, *, compact=False):
         ]
         if k in bundle
     }
-    for section in ("company_news", "market_snapshot", "latest_financial_statements", "market_risk", "relative_valuation"):
+    for section in ("company_news", "market_snapshot", "latest_financial_statements", "market_risk", "relative_valuation", "portfolio_risk"):
         if section in bundle:
             decoded[section] = bundle[section]
     if "company_news" not in decoded:

@@ -123,10 +123,11 @@ def _news_context(quant, source):
 
 
 class Runtime:
-    def __init__(self, cfg, *, quant=None, book=None, emit=None, preflight=False):
+    def __init__(self, cfg, *, quant=None, book=None, portfolio_risk=None, emit=None, preflight=False):
         self.cfg = cfg
         self.quant = quant
         self.book = book
+        self.portfolio_risk = portfolio_risk
         self.emit = emit or (lambda *a: None)
         from desktop.codex_preflight import Preflight
 
@@ -209,6 +210,11 @@ class Runtime:
             return {**self.quant, "market_snapshot": self.market_input}
         if role == "Fundamentals Analyst":
             return {**self.quant, "latest_financial_statements": self.statement_input}
+        if self.portfolio_risk:
+            from desktop.portfolio_risk import DECISION_ROLES
+
+            if role in DECISION_ROLES:
+                return {**self.quant, "portfolio_risk": self.portfolio_risk}
         return self.quant
 
     def _verify_input(self, role, value, serialized):
@@ -227,7 +233,7 @@ class Runtime:
         names = (
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
-            "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation",
+            "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
         )
         return {
             "role": role,
@@ -317,6 +323,13 @@ class Runtime:
 
             context_quant = self._role_context(role, source)
             text += CANONICAL_INPUT_PROMPT + capsule(context_quant, compact=True)
+            if context_quant.get("portfolio_risk"):
+                text += (
+                    "\nPORTFOLIO RISK: Use the shared-session covariance and risk contributions for the "
+                    "equity holdings together. The calculation excludes cash and is based on rebalancing "
+                    "daily at fixed weights. Do not label it realized account performance. If unavailable, "
+                    "do not infer portfolio risk from the stock's standalone VaR.\n"
+                )
             coverage = portfolio_buy_coverage(self.quant)
             if not coverage["meets_minimum"]:
                 text += (
