@@ -333,8 +333,10 @@ class Runtime:
             if self.quant.get("issuer_outlook"):
                 text += (
                     "\nISSUER OUTLOOK: Treat the BIDV calendar as an observed schedule and the FY2026 "
-                    "business plan as issuer guidance. No confirmed EPS, revenue or price-target consensus "
-                    "is supplied. Compare the FY2026 NPL target only with the bank-only Circular 31 ratio, "
+                    "business plan as issuer guidance. Analyst sample projections are attributed to each "
+                    "broker and available only from its dated publication. Treat the post-Q3 range as a "
+                    "bounded sample from public reports. Do not compare target/EPS or compute upside across unverified split "
+                    "or stock dividend share bases. Compare the FY2026 NPL target only with the bank-only Circular 31 ratio, "
                     "rather than with consolidated customer-loan NPL. Do not infer Q4 results from targets.\n"
                 )
             if context_quant.get("portfolio_risk"):

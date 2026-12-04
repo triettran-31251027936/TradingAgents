@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 86
+VERSION = 87
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1564,7 +1564,11 @@ def load(
             from desktop.benchmark_risk import evidence as market_risk_evidence
             from desktop.issuer_outlook import load as load_issuer_outlook
 
-            issuer_outlook = load_issuer_outlook(ticker, asof, cache_dir, metrics)
+            rights = [
+                row for section in ("stock_rights", "upcoming_stock_rights")
+                for row in (cash_dividend_evidence.get(section) or {}).get("records", ())
+            ]
+            issuer_outlook = load_issuer_outlook(ticker, asof, cache_dir, metrics, stock_rights=rights)
             sources.extend(issuer_outlook.get("sources", ()))
             warnings.extend(issuer_outlook.get("warnings", ()))
 

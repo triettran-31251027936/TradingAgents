@@ -114,17 +114,22 @@ def load_calendar(asof, cache_dir, *, now=None):
                 "source_url": CALENDAR_URL, "reason": type(exc).__name__}
 
 
-def load(ticker, asof, cache_dir, metrics):
+def load(ticker, asof, cache_dir, metrics, *, stock_rights=()):
     if ticker != "BID":
         return {}
+    from desktop.analyst_forecasts import load as load_forecasts
+
     calendar = load_calendar(asof, cache_dir)
+    sample = load_forecasts(asof, cache_dir, stock_rights)
     result = {
         "calendar": calendar,
+        "analyst_sample": {key: value for key, value in sample.items() if key not in ("sources", "warnings")},
         "consensus": {"status": "unavailable", "eps": None, "revenue": None, "price_target": None},
         "scope": SCOPE,
         "sources": [{"name": "BIDV · Lịch công bố BCTC", "url": CALENDAR_URL,
-                     **{key: calendar.get(key) for key in ("sha256", "status", "observed_at")}}],
-        "warnings": [],
+                     **{key: calendar.get(key) for key in ("sha256", "status", "observed_at")}},
+                    *sample["sources"]],
+        "warnings": sample["warnings"],
     }
     if asof < AGM["published"]:
         return result
@@ -188,4 +193,9 @@ def report(outlook):
         if assets := plan.get("asset_comparison"):
             value = f"{assets['observed_growth_ytd']:.2%}".replace(".", ",")
             text += f"- Tổng tài sản hợp nhất tại {assets['asof']} tăng **{value}** so với cuối 2025.\n"
-    return text + "\n" + outlook["scope"] + "\n\n"
+    text += "\n" + outlook["scope"] + "\n\n"
+    if sample := outlook.get("analyst_sample"):
+        from desktop.analyst_forecasts import report as forecasts_report
+
+        text += forecasts_report(sample)
+    return text

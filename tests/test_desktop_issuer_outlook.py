@@ -51,7 +51,10 @@ def test_calendar_identifies_only_upcoming_completed_period_financial_releases(t
 
 
 def test_verified_issuer_plan_uses_only_matching_npl_basis_and_keeps_consensus_unknown(tmp_path, monkeypatch):
+    from desktop import analyst_forecasts
+
     receipts = []
+    monkeypatch.setattr(analyst_forecasts, "verified_document", lambda *_a, **_kw: None)
     monkeypatch.setattr(outlook, "verified_document", lambda source, *_a, **_kw: receipts.append(source))
     monkeypatch.setattr(
         outlook, "load_calendar", lambda *_a, **_kw: outlook.parse_calendar(HTML.encode(), NOW, "2026-12-04"),
@@ -74,3 +77,38 @@ def test_verified_issuer_plan_uses_only_matching_npl_basis_and_keeps_consensus_u
     assert current["consensus"]["eps"] is None and current["consensus"]["status"] == "unavailable"
     appendix = outlook.report(current)
     assert "2027-01-29" in appendix and "2 điểm cơ bản" in appendix
+    assert "Dự phóng BID từ các công ty chứng khoán" in appendix
+
+
+def test_broker_forecasts_respect_public_date_share_basis_and_q3_scope(tmp_path, monkeypatch):
+    from desktop import analyst_forecasts as brokers
+
+    checked = []
+    monkeypatch.setattr(brokers, "verified_document", lambda row, *_a, **_kw: checked.append(row["firm"]))
+    right = {"published": "2026-12-01T09:53:38+07:00", "record_date": "2026-12-09",
+             "issued": 179636, "held": 1_000_000, "url": "https://vsdc.vn/ad/203357"}
+    earlier = brokers.load("2026-12-01", tmp_path, [right])
+    assert checked == ["SHS", "ACBS", "Shinhan"]  # The KAFI mirror went public 02/12.
+    assert earlier["post_q3_pretax_profit_range"]["2027"]["count"] == 2
+    current = brokers.load("2026-12-04", tmp_path, [right])
+    assert current["status"] == "available" and len(current["records"]) == 4
+    assert current["post_q3_pretax_profit_range"]["2027"] == {
+        "count": 3, "firms": ["KAFI", "SHS", "ACBS"], "min_vnd": 43_875_000_000_000,
+        "median_vnd": 45_968_000_000_000, "max_vnd": 46_487_000_000_000,
+    }
+    acbs = next(row for row in current["records"] if row["firm"] == "ACBS")
+    shs = next(row for row in current["records"] if row["firm"] == "SHS")
+    shinhan = next(row for row in current["records"] if row["firm"] == "Shinhan")
+    assert acbs["later_share_distributions"][0]["new_shares_per_existing_share"] == 0.179636
+    assert acbs["target_vnd"] == 36_400 and acbs["annual"]["2027"]["eps_vnd"] == 4172
+    assert "eps_vnd" not in shs["annual"]["2027"] and not shinhan["published_after_q3_filing"]
+    assert "17,9636%" in brokers.report(current)
+
+    def reject_one(row, *_a, **_kw):
+        if row["firm"] == "KAFI":
+            raise ValueError("Changed published edition")
+
+    monkeypatch.setattr(brokers, "verified_document", reject_one)
+    partial = brokers.load("2026-12-04", tmp_path, [])
+    assert partial["status"] == "partial" and len(partial["warnings"]) == 1
+    assert partial["post_q3_pretax_profit_range"]["2027"]["count"] == 2
