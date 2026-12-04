@@ -176,6 +176,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "valuation_reconciliation": quant.get("valuation_reconciliation", {}),
             "relative_valuation": quant.get("relative_valuation"),
             "market_risk": quant.get("market_risk"),
+            "issuer_outlook": quant.get("issuer_outlook", {}),
             "bank_reconciliation": quant.get("bank_reconciliation", {}),
             "debt_notes": quant.get("debt_notes", {}),
             "earnings_notes": quant.get("earnings_notes", {}),
@@ -417,6 +418,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     + cell(loan_notes["scope"]) + "\n\n"
                 )
 
+        if outlook := q.get("issuer_outlook"):
+            from desktop.issuer_outlook import report as issuer_outlook_report
+
+            text += issuer_outlook_report(outlook)
         if relative_valuation := q.get("relative_valuation"):
             from desktop.relative_valuation import report as peer_valuation_report
 

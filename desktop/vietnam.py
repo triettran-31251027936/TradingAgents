@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 85
+VERSION = 86
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1558,9 +1558,15 @@ def load(
                     "sha256": balance["notice_sha256"],
                     "status": "available",
                 })
+        issuer_outlook = {}
         market_risk = None
         if not prices_only:
             from desktop.benchmark_risk import evidence as market_risk_evidence
+            from desktop.issuer_outlook import load as load_issuer_outlook
+
+            issuer_outlook = load_issuer_outlook(ticker, asof, cache_dir, metrics)
+            sources.extend(issuer_outlook.get("sources", ()))
+            warnings.extend(issuer_outlook.get("warnings", ()))
 
             market_risk = market_risk_evidence(prices, benchmark)
             market_risk["source_receipts"] = [
@@ -1578,6 +1584,7 @@ def load(
             "price_basis": price_basis,
             "benchmark": benchmark,
             "market_risk": market_risk,
+            "issuer_outlook": issuer_outlook,
             "history_coverage": {
                 "requested_candles": price_count,
                 "requested_start": history_start,
@@ -1720,6 +1727,8 @@ def capsule(bundle, *, compact=False):
         decoded["cash_dividends"] = bundle["cash_dividends"]
     if bundle.get("earnings_notes"):
         decoded["earnings_notes"] = bundle["earnings_notes"]
+    if bundle.get("issuer_outlook"):
+        decoded["issuer_outlook"] = bundle["issuer_outlook"]
     if bundle.get("operating_disclosure"):
         decoded["operating_disclosure"] = bundle["operating_disclosure"]
     if bundle.get("debt_notes"):

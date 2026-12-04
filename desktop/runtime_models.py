@@ -240,6 +240,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
+            "issuer_outlook",
         )
         return {
             "role": role,
@@ -329,6 +330,13 @@ class Runtime:
 
             context_quant = self._role_context(role, source)
             text += CANONICAL_INPUT_PROMPT + capsule(context_quant, compact=True)
+            if self.quant.get("issuer_outlook"):
+                text += (
+                    "\nISSUER OUTLOOK: Treat the BIDV calendar as an observed schedule and the FY2026 "
+                    "business plan as issuer guidance. No confirmed EPS, revenue or price-target consensus "
+                    "is supplied. Compare the FY2026 NPL target only with the bank-only Circular 31 ratio, "
+                    "rather than with consolidated customer-loan NPL. Do not infer Q4 results from targets.\n"
+                )
             if context_quant.get("portfolio_risk"):
                 text += (
                     "\nPORTFOLIO RISK: Use the shared-session covariance and risk contributions for the "
