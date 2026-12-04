@@ -183,6 +183,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "valuation_reconciliation": quant.get("valuation_reconciliation", {}),
             "relative_valuation": quant.get("relative_valuation"),
             "bank_screen": quant.get("bank_screen"),
+            "bank_equity": quant.get("bank_equity"),
             "market_risk": quant.get("market_risk"),
             "issuer_outlook": quant.get("issuer_outlook", {}),
             "filings_catalog": quant.get("filings_catalog"),
@@ -444,6 +445,10 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             from desktop.bank_screen import report as bank_screen_report
 
             text += bank_screen_report(bank_screen, q["ticker"])
+        if bank_equity := q.get("bank_equity"):
+            from desktop.bank_equity import report as bank_equity_report
+
+            text += bank_equity_report(bank_equity)
         market_risk = q.get("market_risk") or {}
         if market_risk.get("status") == "available":
             from desktop.benchmark_risk import report as market_risk_report

@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 90
+VERSION = 91
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1646,6 +1646,10 @@ def load(
                 "TTM flows require contiguous quarters and empirical quarter/FY reconciliation within0.5%; methodology can change. See financial_reconciliation. Raw CFO is not automatically TTM FCF.",
             ],
         }
+        if not prices_only and ticker == "BID":
+            from desktop.bank_equity import evidence as bank_equity_evidence
+
+            bundle["bank_equity"] = bank_equity_evidence(bundle)
         bundle = _safe(bundle)
         bundle["fingerprint"] = digest({k: v for k, v in bundle.items() if k != "sources"})
         if not prices_only:
@@ -1752,6 +1756,8 @@ def capsule(bundle, *, compact=False):
         decoded["issuer_outlook"] = bundle["issuer_outlook"]
     if bundle.get("filings_catalog"):
         decoded["filings_catalog"] = bundle["filings_catalog"]
+    if bundle.get("bank_equity"):
+        decoded["bank_equity"] = bundle["bank_equity"]
     if bundle.get("bank_screen"):
         from desktop.bank_screen import compact as bank_screen_summary
 

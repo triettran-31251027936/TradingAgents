@@ -27,6 +27,11 @@ REPORTS = (
         "publication_index": "https://shs.com.vn/bao-cao-phan-tich/bidv-cap-nhat-analyst-meeting-q32026",
         "sha256": "e4cc1e5c96349544595b67eca65721514045b869288ec44a628b2bc79f0cee8c",
         "rating": "Khả quan", "target_vnd": 38_500, "target_page": 1, "table_page": 1,
+        "valuation_assumptions": {
+            "pdf_page": 1, "long_run_roe_pct": 15.5, "cost_of_equity_pct": 13.1,
+            "growth_pct": 5.0, "risk_free_assumption_pct": 6.0, "reported_pb": 1.3,
+            "reported_book_year": 2027,
+        },
         "annual": {
             "2026": {"parent_net_profit_vnd": 31_049_000_000_000},
             "2027": {"pretax_profit_vnd": 43_875_000_000_000, "parent_net_profit_vnd": 34_469_000_000_000},
@@ -53,6 +58,16 @@ REPORTS = (
         "publication_index": "https://shinhansec.com.vn/bao-cao-chuyen-sau/bid-hoa-chung-vao-xu-huong-3004",
         "sha256": "66de0d76bb8ecb293fe0f0fc02b81609cc7df637df5ad5e1d7500869538a0bfa",
         "rating": "Mua", "target_vnd": 40_800, "target_page": 1, "table_page": 22,
+        "valuation_assumptions": {
+            "pdf_page": 18, "cost_of_equity_pct": 13.7, "growth_pct": 2.0,
+            "risk_free_assumption_pct": 4.5, "equity_risk_premium_assumption_pct": 9.16,
+            "beta_assumption": 1.0,
+            "initial_book_billion_vnd": 198_783, "explicit_ri_pv_billion_vnd": 26_187,
+            "terminal_ri_pv_billion_vnd": 45_146, "reported_equity_billion_vnd": 270_116,
+            "reported_shares_billion": 7.78, "reported_ri_per_share_vnd": 34_719,
+            "reported_pb_per_share_vnd": 44_859, "ri_weight_pct": 40, "pb_weight_pct": 60,
+            "reported_blended_vnd": 40_803, "pb_in_text": 1.6, "pb_in_table": 1.5,
+        },
         "annual": {
             "2026": {"pretax_profit_vnd": 42_735_000_000_000, "parent_net_profit_vnd": 33_597_000_000_000,
                      "operating_income_vnd": 98_801_000_000_000, "eps_vnd": 4394, "nim": 0.0211},

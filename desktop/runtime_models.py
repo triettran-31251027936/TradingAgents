@@ -240,7 +240,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
-            "issuer_outlook", "stock_actions", "filings_catalog", "bank_screen",
+            "issuer_outlook", "stock_actions", "filings_catalog", "bank_screen", "bank_equity",
         )
         return {
             "role": role,
@@ -407,6 +407,18 @@ class Runtime:
                 )
                 if role == "Fundamentals Analyst":
                     text += "Use screen to retrieve different years, sort orders, fuller ranks or excluded codes.\n"
+            if equity := self.quant.get("bank_equity"):
+                text += (
+                    "\nBANK EQUITY SCENARIOS: Use bank_equity only with the stated share basis and dated "
+                    "analyst assumptions. Market breakeven ROE is implied by price at the same assumed growth "
+                    "and cost of equity. Keep it distinct from trailing ROE and forecasts. Sensitivities use "
+                    "a fixed current book, no probabilities and no execution price. Shinhan aggregate checks "
+                    "use their own share basis and report the conflicting P/B labels. Do not pick one as verified. "
+                    "Assess which scenario assumptions could be supported by the next reported NIM, loan quality, "
+                    "reserve coverage, capital ratios and verified issuance progress.\n"
+                )
+                if role == "Fundamentals Analyst" and equity.get("status") == "available":
+                    text += "Use bank_equity_scenario for changes to explicit sustainable assumptions.\n"
             if self.quant.get("operating_disclosure"):
                 text += (
                     "\nUse the issuer's comparable nine-month operating results in operating_disclosure, "

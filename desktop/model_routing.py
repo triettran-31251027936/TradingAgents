@@ -200,6 +200,11 @@ def apply_role_models(graph, routes, callbacks=(), runtime=None):
             from desktop.bank_screen import make_tool
 
             tools.append(make_tool(screening, runtime.quant["ticker"]))
+        equity = runtime.quant.get("bank_equity") or {}
+        if equity.get("status") == "available":
+            from desktop.bank_equity import make_tool as make_equity_tool
+
+            tools.append(make_equity_tool(equity))
         if tools:
             extensions["fundamentals_tools"] = tuple(tools)
     graph.workflow = graph.graph_setup.setup_graph(
