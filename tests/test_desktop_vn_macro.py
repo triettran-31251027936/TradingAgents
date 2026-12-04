@@ -71,6 +71,43 @@ class Session:
         return Response(xml(next(kind for kind, name in m.FILES.items() if name in url)))
 
 
+def test_verified_nsdp_edition_fills_missing_series_when_api_is_down(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+    before = datetime(2026, 12, 4, 8, 39, tzinfo=TZ)
+    after = datetime(2026, 12, 4, 10, tzinfo=TZ)
+    session = Session(error=True)
+    assert not m.load("2026-12-04", tmp_path, now=before, session=session)["series"]["vn_real_gdp"]["latest"]
+    assert not m.load("2026-12-03", tmp_path, now=after, session=session)["series"]["vn_real_gdp"]["latest"]
+
+    result = m.load("2026-12-04", tmp_path, now=after, session=session)
+    series = result["series"]
+    assert all(series[alias]["source_basis"] == m.ARCHIVE_BASIS for alias in m.SERIES)
+    assert series["vn_cpi"]["base_period"] == "2024"
+    assert series["vn_iip"]["latest"]["period"] == "2026-09"
+    assert series["vn_iip"]["withheld_observations"]
+    assert series["vn_iip"]["status"] == "stale"
+    assert series["vn_real_gdp"]["base_period"] == "2020"
+    assert series["vn_real_gdp_yoy"]["latest"]["value"] == pytest.approx(9.94798849758849)
+    assert series["vn_labor_force"]["latest"]["attributes"]["preliminary"]
+    assert m.metrics(result)["vn_unemployment"]["value"] == pytest.approx(0.0221782)
+    assert len([row for row in result["sources"] if row["status"] == "bundled_archive"]) == 5
+    assert any(row["status"] == "unavailable" for row in result["sources"])
+
+    live = m.load("2026-12-04", tmp_path, now=after, session=Session())
+    assert live["series"]["vn_real_gdp"]["base_period"] == "2010"
+    assert not any(row["status"] == "bundled_archive" for row in live["sources"])
+
+
+def test_verified_nsdp_edition_rejects_altered_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+    invalid = tmp_path / "altered.json"
+    invalid.write_bytes(m.VERIFIED_ARCHIVE.read_bytes() + b"\n")
+    monkeypatch.setattr(m, "VERIFIED_ARCHIVE", invalid)
+    result = m.load("2026-12-04", tmp_path, now=datetime(2026, 12, 4, 10, tzinfo=TZ), session=Session(error=True))
+    assert not result["series"]["vn_real_gdp"]["latest"]
+    assert "Verified NSDP archive unavailable: ValueError" in result["warnings"]
+
+
 def test_scale_counts_and_keep_percentage_not_1000_times_larger(tmp_path, monkeypatch):
     monkeypatch.setattr(m.time, "sleep", lambda *_: None)
     result = m.load("2026-10-30", tmp_path, now=NOW, session=Session())

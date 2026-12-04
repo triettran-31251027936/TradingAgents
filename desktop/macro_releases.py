@@ -423,6 +423,10 @@ def load(asof, cache_dir, *, now=None, session=None):
                 "source": release["source_url"],
                 "published": release["published"],
                 **(
+                    {"source_content_sha256": release["content_sha256"]}
+                    if release.get("content_sha256") else {}
+                ),
+                **(
                     {"verified_edition_date": release["verified_edition_date"]}
                     if release.get("verified_edition_date") else {}
                 ),

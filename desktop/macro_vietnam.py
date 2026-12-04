@@ -82,6 +82,9 @@ DIMENSIONS = {
     "vn_iip": {"FREQ": "M", "BASE_PER": "2015"},
 }
 FRESHNESS = {"M": 62, "Q": 110, "A": 450}
+VERIFIED_ARCHIVE = Path(__file__).with_name("assets") / "vietnam-nsdp-2026-12-04.json"
+VERIFIED_ARCHIVE_SHA256 = "1ece9ab1e760419dbd51c59e5c60ac8281c91d98311c308ab8a5c26f4c654fa5"
+ARCHIVE_BASIS = "verified_official_nsdp_archive"
 # The October XML includes month-on-month comparison figures in a level field.
 # Quarantine the verified source values and preserve the bytes for audit.
 OCTOBER_IIP_MIXED_BASIS = {
@@ -654,6 +657,49 @@ def normalize(alias, series, source, asof):
     }
 
 
+def fill_from_verified_archive(bundle, target, now):
+    """Supply missing canonical observations from a verified official vintage."""
+    missing = [alias for alias in SERIES if not bundle["series"][alias].get("latest")]
+    if not missing:
+        return
+    try:
+        raw = VERIFIED_ARCHIVE.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != VERIFIED_ARCHIVE_SHA256:
+            raise ValueError("NSDP archive checksum mismatch")
+        archive = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        bundle["warnings"].append("Verified NSDP archive unavailable: " + type(exc).__name__)
+        return
+    verified_at = datetime.fromisoformat(archive["verified_at"])
+    cutoff = min(now, datetime.combine(target, day_time.max, TZ))
+    if target > now.date() or verified_at > cutoff:
+        return
+    used_sources = set()
+    for alias in missing:
+        entry = archive["series"][alias]
+        age = (target - date.fromisoformat(entry["latest"]["period_end"])).days
+        bundle["series"][alias] = {
+            **entry,
+            "status": "stale" if age > FRESHNESS[entry["frequency"]] else "available",
+            "age_days": age,
+            "source_basis": ARCHIVE_BASIS,
+            "source_connection_status": "bundled_archive",
+            "archive_verified_at": archive["verified_at"],
+        }
+        used_sources.add(entry["source_sha256"])
+        if entry.get("corroborating_sdmx_sha256"):
+            used_sources.add(entry["corroborating_sdmx_sha256"])
+    bundle["sources"].extend(
+        {**source, "status": "bundled_archive", "source_basis": ARCHIVE_BASIS,
+         "archive_verified_at": archive["verified_at"]}
+        for source in archive["sources"] if source["sha256"] in used_sources
+    )
+    bundle["warnings"].append(
+        f"Dùng bản NSDP đã xác minh ngày {verified_at.date()} cho {len(missing)} chuỗi thiếu. "
+        "Xem kỳ quan sát và tình trạng độ trễ của từng chuỗi."
+    )
+
+
 def load(asof, cache_dir, *, now=None, session=None):
     now = (now or datetime.now(TZ)).astimezone(TZ)
     target = date.fromisoformat(asof)
@@ -778,6 +824,7 @@ def load(asof, cache_dir, *, now=None, session=None):
             output["warnings"].append(
                 alias + ": stale source period " + normalized["latest"]["period"]
             )
+    fill_from_verified_archive(output, target, now)
     for alias, source_alias, offset, freq in [
         ("vn_cpi_yoy", "vn_cpi", 12, "M"),
         ("vn_cpi_mom", "vn_cpi", 1, "M"),
@@ -807,7 +854,8 @@ def apply_published_monthly_rates(bundle):
             "withheld and the original observation remains in the source receipt."
         )
         level = series["vn_iip"]
-        level["status"] = "partial"
+        if level.get("source_basis") != ARCHIVE_BASIS or level["status"] != "stale":
+            level["status"] = "partial"
         level["reason"] = "October 2026 fixed-base observation withheld; latest valid level is earlier"
     for release in monthly_rates(bundle["asof"]):
         for alias, percent in release["percent"].items():
@@ -1029,6 +1077,8 @@ def metrics(bundle):
             formula += "; raw percent divided by 100"
         if entry.get("source_basis") == "dated_official_file_retrieved_later":
             formula += "; official file dated " + entry["server_modified_at"] + ", retrieved later"
+        if entry.get("source_basis") == ARCHIVE_BASIS:
+            formula += "; verified archive observed " + entry["archive_verified_at"]
         if entry.get("reason"):
             formula += "; " + entry["reason"]
         formula += (

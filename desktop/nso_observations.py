@@ -16,6 +16,22 @@ OCTOBER_2026 = {
     "publication_index": "https://www.nso.gov.vn/bao-cao-tinh-hinh-kinh-te-xa-hoi-hang-thang/",
     "percent": {"vn_cpi_yoy": 5.09, "vn_cpi_mom": 0.20, "vn_iip_yoy": 15.0, "vn_iip_mom": 2.3},
 }
+NOVEMBER_2026_CPI = {
+    "title": "Chỉ số giá tiêu dùng tháng Mười Một năm 2026",
+    "period": "2026-11",
+    "published": "2026-12-03T02:00:43+00:00",
+    "verified_edition_date": "2026-12-03",
+    "verified_at": "2026-12-03T13:58:52.803761+07:00",
+    "source_url": (
+        "https://www.nso.gov.vn/tin-tuc-thong-ke/2026/12/"
+        "chi-so-gia-tieu-dung-chi-so-gia-vang-va-chi-so-gia-do-la-my-thang-muoi-mot-va-muoi-mot-thang-nam-2026/"
+    ),
+    "content_sha256": "02529e35acbb8498a6f11840f93a21534826987af6c8220273873a627f2541f9",
+    "metrics": {
+        "vn_release_cpi_yoy": (0.0314, "fraction"),
+        "vn_release_cpi_mom": (-0.0141, "fraction"),
+    },
+}
 NOVEMBER_2026_IIP = {
     "title": "Chỉ số sản xuất công nghiệp tháng Mười Một năm 2026",
     "period": "2026-11",
@@ -89,10 +105,11 @@ def published_facts(asof, *, cutoff=None):
                 for alias, percent in release["percent"].items()
             },
         }
-    if target >= date.fromisoformat(NOVEMBER_2026_IIP["verified_edition_date"]) and (
-        cutoff is None or cutoff >= datetime.fromisoformat(NOVEMBER_2026_IIP["verified_at"])
-    ):
-        yield NOVEMBER_2026_IIP
+    for release in (NOVEMBER_2026_CPI, NOVEMBER_2026_IIP):
+        if target >= date.fromisoformat(release["verified_edition_date"]) and (
+            cutoff is None or cutoff >= datetime.fromisoformat(release["verified_at"])
+        ):
+            yield release
 
 
 def get_release(session, url, **kwargs):

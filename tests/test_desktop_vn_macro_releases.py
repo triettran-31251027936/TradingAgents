@@ -32,6 +32,8 @@ def test_quarterly_release_fallback_respects_verified_edition_and_original_units
 
 
 def test_november_industry_release_survives_api_outage_after_verified_observation(tmp_path, monkeypatch):
+    from desktop import macro_vietnam
+
     monkeypatch.setattr(m.time, "sleep", lambda *_: None)
 
     class Offline:
@@ -42,14 +44,23 @@ def test_november_industry_release_survives_api_outage_after_verified_observatio
 
     before = m.load("2026-12-03", tmp_path, now=datetime.fromisoformat("2026-12-03T08:30:00+07:00"), session=Offline())
     assert before["metrics"]["vn_release_iip_manufacturing_yoy"]["value"] is None
+    assert before["metrics"]["vn_release_cpi_yoy"]["asof"] == "2026-10"
     after = m.load("2026-12-04", tmp_path, now=datetime.fromisoformat("2026-12-04T08:30:00+07:00"), session=Offline())
     expected = {"mom": 0.036, "yoy": 0.186, "manufacturing_yoy": 0.193,
                 "power_yoy": 0.198, "water_yoy": 0.086, "mining_yoy": 0.082}
     for name, value in expected.items():
         metric = after["metrics"]["vn_release_iip_" + name]
         assert metric["value"] == value and metric["asof"] == "2026-11"
-    receipt, = [row for row in after["releases"] if row.get("verified_at")]
+    receipt, = [row for row in after["releases"] if "vn_release_iip_mom" in row["extracted_facts"] and row.get("verified_at")]
     assert len(receipt["extracted_facts"]) == 6 and len(receipt["content_sha256"]) == 64
+    macro = {"asof": "2026-12-04", "series": {}}
+    macro_vietnam.apply_observed_monthly_releases(macro, after)
+    for alias, value in {"vn_cpi_yoy": 3.14, "vn_cpi_mom": -1.41, "vn_iip_yoy": 18.6, "vn_iip_mom": 3.6}.items():
+        entry = macro["series"][alias]
+        assert entry["latest"]["period"] == "2026-11"
+        assert entry["latest"]["value"] == pytest.approx(value)
+        assert len(entry["latest"]["source_content_sha256"]) == 64
+    assert "vn_cpi" not in macro["series"] and "vn_iip" not in macro["series"]
 
 
 def post(kind="cpi"):
