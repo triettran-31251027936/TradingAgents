@@ -1,7 +1,7 @@
 """Dated NSO headline rates verified against the published monthly report."""
 
 import time
-from datetime import date
+from datetime import date, datetime
 
 import requests
 
@@ -15,6 +15,26 @@ OCTOBER_2026 = {
     ),
     "publication_index": "https://www.nso.gov.vn/bao-cao-tinh-hinh-kinh-te-xa-hoi-hang-thang/",
     "percent": {"vn_cpi_yoy": 5.09, "vn_cpi_mom": 0.20, "vn_iip_yoy": 15.0, "vn_iip_mom": 2.3},
+}
+NOVEMBER_2026_IIP = {
+    "title": "Chỉ số sản xuất công nghiệp tháng Mười Một năm 2026",
+    "period": "2026-11",
+    "published": "2026-12-03T02:00:56+00:00",
+    "verified_edition_date": "2026-12-03",
+    "verified_at": "2026-12-03T15:10:12.551413+07:00",
+    "source_url": (
+        "https://www.nso.gov.vn/du-lieu-va-so-lieu-thong-ke/2026/12/"
+        "chi-so-san-xuat-cong-nghiep-thang-muoi-mot-nam-2026/"
+    ),
+    "content_sha256": "51736e135367bd615bad9812be89f5bee5ac83df9159eff631a6827977125df2",
+    "metrics": {
+        "vn_release_iip_yoy": (0.186, "fraction"),
+        "vn_release_iip_mom": (0.036, "fraction"),
+        "vn_release_iip_manufacturing_yoy": (0.193, "fraction"),
+        "vn_release_iip_water_yoy": (0.086, "fraction"),
+        "vn_release_iip_power_yoy": (0.198, "fraction"),
+        "vn_release_iip_mining_yoy": (0.082, "fraction"),
+    },
 }
 QUARTERLY_2026_Q3 = (
     {
@@ -55,10 +75,10 @@ def monthly_rates(asof):
         yield release
 
 
-def published_facts(asof):
-    cutoff = date.fromisoformat(asof)
+def published_facts(asof, *, cutoff=None):
+    target = date.fromisoformat(asof)
     for release in QUARTERLY_2026_Q3:
-        if date.fromisoformat(release.get("verified_edition_date", release["published"])) <= cutoff:
+        if date.fromisoformat(release.get("verified_edition_date", release["published"])) <= target:
             yield release
     for release in monthly_rates(asof):
         yield {
@@ -69,6 +89,10 @@ def published_facts(asof):
                 for alias, percent in release["percent"].items()
             },
         }
+    if target >= date.fromisoformat(NOVEMBER_2026_IIP["verified_edition_date"]) and (
+        cutoff is None or cutoff >= datetime.fromisoformat(NOVEMBER_2026_IIP["verified_at"])
+    ):
+        yield NOVEMBER_2026_IIP
 
 
 def get_release(session, url, **kwargs):

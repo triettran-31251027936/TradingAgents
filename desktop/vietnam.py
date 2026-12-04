@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 80
+VERSION = 81
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1099,7 +1099,7 @@ def load(
                     "observed_at": saved["observed_at"],
                     "sha256": saved["source_sha256"],
                 })
-        from desktop.bank_metrics import extend as extend_bank
+        from desktop.bank_metrics import bid_credit_quality, extend as extend_bank
 
         def bank_add(name, value, unit, formula, source, stamp):
             metrics[name] = {
@@ -1140,6 +1140,24 @@ def load(
                             {**source, "status": "verified"}
                             for source in depreciation["inputs"]
                         )
+            try:
+                credit_quality = bid_credit_quality(ticker, asof, cache_dir, bank_proof, metrics)
+            except (OSError, ValueError, requests.RequestException) as exc:
+                warnings.append(f"{ticker} loan quality disclosure: {type(exc).__name__}")
+            else:
+                if credit_quality:
+                    bank_proof["issuer_credit_quality"] = credit_quality
+                    sources.append(credit_quality["source"])
+                    row = credit_quality["periods"][0]
+                    filing = credit_quality["source"]
+                    for name, unit, formula, source_page in (
+                        ("npl_vnd", "VND", "Sum of the issuer's reported customer-loan groups 3, 4 and 5", 21),
+                        ("npl_ratio", "fraction", "Reported customer-loan groups 3–5 / gross customer loans", 21),
+                        ("allowance_to_npl", "fraction", "(General + specific customer-loan allowances) / reported groups 3–5", 22),
+                    ):
+                        bank_add(f"bank_issuer_{name}", row[name], unit, formula,
+                                 f"{filing['url']}#page={source_page}", row["asof"])
+                        metrics[f"bank_issuer_{name}"]["published"] = filing["published"]
         missing = missing_metrics(metrics)
         debt_notes = {}
         if not prices_only:
@@ -1175,6 +1193,9 @@ def load(
                             "See the published nine-month data in operating_disclosure."
                         )
                 sources.append(operating_disclosure["source"])
+                original_q4 = operating_disclosure.get("q4_2025_first_release", {})
+                if original_q4.get("status") == "verified":
+                    sources.append(original_q4["source"])
                 if ttm["status"] == "available":
                     sources.extend(ttm["sources"])
                 else:

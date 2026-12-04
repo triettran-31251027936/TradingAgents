@@ -15,7 +15,7 @@ def test_vic_preserves_published_nine_month_bases_without_lookahead(tmp_path, mo
     current, previous = receipt["periods"]
     assert documents == [
         operating_disclosures.VIC_Q3_2026, operating_disclosures.VIC_FY_2025,
-        operating_disclosures.VIC_Q3_2025_ORIGINAL,
+        operating_disclosures.VIC_Q3_2025_ORIGINAL, operating_disclosures.VIC_Q4_2025,
     ]
     assert current["net_sales_vnd"] == 372_499_371_000_000
     assert not current["restated"] and previous["restated"]
@@ -32,6 +32,14 @@ def test_vic_preserves_published_nine_month_bases_without_lookahead(tmp_path, mo
     assert ttm["net_sales_vnd"] == 534_725_991_000_000
     assert metrics["operating_profit_ttm_as_reported"]["value"] == 58_468_782_000_000
     assert metrics["operating_margin_ttm_as_reported"]["value"] == pytest.approx(58_468_782 / 534_725_991)
+    assert metrics["profit_before_tax_ttm_issuer"]["value"] == 75_590_185_000_000
+    assert previous["profit_before_tax_vnd"] == 15_183_300_000_000
+    assert receipt["restatement_9m_2025"]["profit_before_tax_change_vnd"] == 0
+    comparison = receipt["nine_month_comparison"]
+    assert sum(row["change_vnd"] for row in comparison["signed_components"]) == 49_818_098_000_000
+    assert comparison["gross_profit_after_selling_and_admin_change_vnd"] == 68_649_355_000_000
+    assert comparison["net_financial_result_change_vnd"] == -18_705_140_000_000
+    assert receipt["q4_2025_first_release"]["operating_profit_vnd"] == 13_622_941_000_000
     book["income"]["quarters"][0]["lengthReport"] = 4
     assert operating_disclosures.load("VIC", "2027-02-01", tmp_path, book) == {}
 
@@ -41,7 +49,9 @@ def test_vic_uses_identical_annual_filing_on_hnx_and_requires_original_period(tm
     def verify(doc, *_args, **_kwargs):
         if doc == operating_disclosures.VIC_FY_2025:
             raise requests.HTTPError()
-        if doc == operating_disclosures.VIC_Q3_2025_ORIGINAL and not original_available:
+        if doc == operating_disclosures.VIC_Q3_2025_ORIGINAL:
+            raise ValueError("Changed issuer PDF")
+        if doc == operating_disclosures.VIC_Q3_2025_MIRROR and not original_available:
             raise ValueError("Changed source")
 
     monkeypatch.setattr(operating_disclosures, "verified_document", verify)
@@ -51,6 +61,7 @@ def test_vic_uses_identical_annual_filing_on_hnx_and_requires_original_period(tm
     assert metrics["operating_profit_9m"]["value"] == 46_355_293_000_000
     if original_available:
         assert ttm["sources"][0]["url"] == operating_disclosures.VIC_FY_2025_HNX["url"]
+        assert ttm["sources"][1]["url"] == operating_disclosures.VIC_Q3_2025_MIRROR["url"]
         assert metrics["operating_profit_ttm_as_reported"]["value"] == 58_468_782_000_000
     else:
         assert ttm["status"] == "unavailable"

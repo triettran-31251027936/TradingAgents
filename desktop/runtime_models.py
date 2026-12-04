@@ -351,11 +351,20 @@ class Runtime:
                     "including the restated previous-year column. Report them with their stated periods. "
                     "A same-basis full-year 2025 value is needed to roll forward a comparable TTM.\n"
                 )
+                if self.quant["operating_disclosure"].get("nine_month_comparison"):
+                    text += (
+                        "Use nine_month_comparison for the signed contributions to line 30. Treat the "
+                        "change as an arithmetic attribution, and keep the gross-profit contribution, "
+                        "selling and administrative costs, and net financial result distinct. "
+                        "restatement_9m_2025 describes reclassification within 9M2025; it is not growth. "
+                        "Line 50 includes other profit.\n"
+                    )
                 if self.quant["operating_disclosure"].get("ttm_as_reported", {}).get("status") == "available":
                     text += (
                         "Use operating_profit_ttm_as_reported and operating_margin_ttm_as_reported for the "
-                        "12 months spanning the presentation change. The fourth quarter of 2025 retains the "
-                        "earlier presentation. Label these values as reported across the change. Use the "
+                        "12 months spanning the presentation change. The FY2025 less original 9M2025 "
+                        "residual retains the earlier presentation and may absorb earlier audit adjustments. "
+                        "Keep it distinct from the standalone q4_2025_first_release. Use the "
                         "published nine-month comparison when assessing like-for-like changes.\n"
                     )
             if "net_borrowings" in self.quant["metrics"]:
@@ -367,6 +376,12 @@ class Runtime:
                 )
             if self.quant.get("bank_reconciliation"):
                 text += "\nBANK ACCOUNTING: Metrics marked not_applicable are excluded industrial definitions, not missing bank observations; do not reconstruct them or treat them as zero. Use bank-specific NII, TOI, signed expenses, gross/net loans, provisions and customer deposits. bank_accounting_loan_deposit_ratio is NOT the SBV regulatory LDR; do not compare it with a regulatory cap. bank_provider_* are current observed provider ratios with unverified denominator/lookback, not independently reconstructed NIM/NPL/CASA. Preserve accounting signs; a negative provider CIR/provision ratio is not negative economic cost. Do not infer CASA, NPL groups, earning assets, risk-weighted assets or CAR from industrial statement fields.\n"
+                if self.quant["bank_reconciliation"].get("issuer_credit_quality"):
+                    text += (
+                        "Use issuer_credit_quality and bank_issuer_* for BIDV NPL and coverage. Compare the "
+                        "two disclosed period ends. Loan groups 3–5 are NPL; reported general plus specific "
+                        "allowances are positive amounts for coverage. Never infer provision adequacy from coverage alone.\n"
+                    )
             if self.quant.get("share_registry"):
                 text += "\nSHARE BASIS: VSDC registered shares alone are NOT outstanding shares or free float. derived_from_reconciled_share_snapshot uses the canonical close, current registration/broker counts and reported charter/zero treasury/zero preferred. A later registration requires a validated stock_dividend_bridge. derived_from_dated_registration_notice uses the separately anchored historical close and the dated VSDC notice matched to reported charter/zero treasury/zero preferred. A stock_dividend_bridge, when present, adds the sole dated VSDC stock dividend to the shares reconciled at statement period-end after verifying the issuer capital change and its publication date; it does not increase reported total equity. This basis does not use current broker counts. State the financial-statement period and latest-reported share basis; undisclosed later buybacks are not ruled out. A provider quote mismatch remains visible and provider P/E/P/B cannot be substituted for the calculated ratios.\n"
             if self.quant.get("valuation_reconciliation", {}).get("registered_share_reconciliation", {}).get("treasury_rollforward"):
@@ -629,7 +644,9 @@ class Runtime:
         self.count(role, "calls")
         cfg = {**config, "metadata": dict(config.get("metadata", {}))}
         cfg["metadata"].update(
-            ta_role=role, ta_provider=spec.get("provider"), ta_requested_model=spec.get("model")
+            ta_role=role, ta_provider=spec.get("provider"), ta_requested_model=spec.get("model"),
+            ta_requested_effort=spec.get("effort"), ta_retry_reason=spec.get("retry_reason"),
+            ta_structured_output=schema is not None,
         )
         result = model.invoke(value, config=cfg)
         if (
@@ -743,6 +760,9 @@ class TokenUsage(BaseCallbackHandler):
                             "role": meta.get("ta_role", meta.get("langgraph_node")),
                             "provider": meta.get("ta_provider"),
                             "requested_model": meta.get("ta_requested_model"),
+                            "structured_output": meta.get("ta_structured_output"),
+                            **({"requested_effort": meta["ta_requested_effort"]} if meta.get("ta_requested_effort") else {}),
+                            **({"retry_reason": meta["ta_retry_reason"]} if meta.get("ta_retry_reason") else {}),
                             "tokens": usage,
                             "finish_reason": getattr(message, "response_metadata", {}).get(
                                 "finish_reason"
@@ -761,6 +781,9 @@ class TokenUsage(BaseCallbackHandler):
                     "role": meta.get("ta_role", meta.get("langgraph_node")),
                     "provider": meta.get("ta_provider"),
                     "requested_model": meta.get("ta_requested_model"),
+                    "structured_output": meta.get("ta_structured_output"),
+                    **({"requested_effort": meta["ta_requested_effort"]} if meta.get("ta_requested_effort") else {}),
+                    **({"retry_reason": meta["ta_retry_reason"]} if meta.get("ta_retry_reason") else {}),
                     "tokens": None,
                     "status": "failed",
                     "error_type": type(error).__name__,

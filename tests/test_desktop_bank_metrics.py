@@ -7,6 +7,29 @@ import pytest
 from desktop import bank_metrics as b
 
 
+def test_bid_credit_quality_reconciles_to_the_filing_and_keeps_provider_sign(tmp_path, monkeypatch):
+    documents = []
+    monkeypatch.setattr(b, "verified_document", lambda doc, *_args, **_kwargs: documents.append(doc))
+    proof = {"balance_period": [2026, 3]}
+    source_metrics = {
+        "bank_customer_loans_gross": {"value": 2_561_795_181_000_000},
+        "bank_customer_loan_allowance_signed": {"value": -34_871_304_000_000},
+    }
+    assert b.bid_credit_quality("BID", "2026-10-29", tmp_path, proof, source_metrics) is None
+    assert b.bid_credit_quality("VCB", "2026-10-30", tmp_path, proof, source_metrics) is None
+    assert b.bid_credit_quality("BID", "2027-01-30", tmp_path, {"balance_period": [2026, 4]}, source_metrics) is None
+    assert not documents
+    result = b.bid_credit_quality("BID", "2026-10-30", tmp_path, proof, source_metrics)
+    current, previous = result["periods"]
+    assert documents[0]["pdf_pages"] == [21, 22] and not result["provider_statement_conflicts"]
+    assert current["npl_vnd"] == 47_486_010_000_000 and previous["npl_vnd"] == 34_976_819_000_000
+    assert current["npl_ratio"] == pytest.approx(0.0185362243)
+    assert current["allowance_to_npl"] == pytest.approx(0.7343490009)
+    assert previous["allowance_to_npl"] == pytest.approx(0.9991060937)
+    assert result["npl_ratio_change"] > 0 and result["allowance_to_npl_change"] < 0
+    assert source_metrics["bank_customer_loan_allowance_signed"]["value"] < 0
+
+
 def fixture():
     bf = {f"b{i}": title for i, title in enumerate(b.STOCKS.values())}
     inf = {f"i{i}": title for i, title in enumerate(b.FLOWS.values())}

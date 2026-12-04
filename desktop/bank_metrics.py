@@ -6,6 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from desktop.financial_metrics import number, period, ttm
+from desktop.issuer_governance import verified_document
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 STOCKS = {
@@ -40,6 +41,50 @@ PROVIDER = {
     "bank_provider_npl_coverage_signed_observed": "loansLossReservesToNPLs",
     "bank_provider_loan_allowance_ratio_observed": "loansLossReserveToLoans",
 }
+
+
+def bid_credit_quality(ticker, asof, cache_dir, proof, metrics):
+    from desktop.depreciation_notes import BID_Q3_2026
+
+    if ticker != "BID" or asof < BID_Q3_2026["published"] or proof.get("balance_period") != [2026, 3]:
+        return None
+    source = {
+        key: BID_Q3_2026[key] for key in ("url", "sha256", "published", "period_end")
+    } | {"name": "BIDV · Phân loại nợ và dự phòng cho vay khách hàng", "pdf_page": 21,
+         "pdf_pages": [21, 22], "status": "verified"}
+    verified_document(source, cache_dir, max_bytes=20_000_000)
+    periods = []
+    for day, groups, gross, general, specific in (
+        ("2026-09-30", (2_474_803_969, 39_505_202, 13_047_116, 7_465_547, 26_973_347),
+         2_561_795_181, 18_967_424, 15_903_880),
+        ("2025-12-31", (2_306_515_484, 31_462_771, 4_473_881, 4_677_985, 25_824_953),
+         2_372_955_074, 17_577_903, 17_367_650),
+    ):
+        if sum(groups) != gross:
+            raise ValueError("BID loan groups do not reconcile to gross customer loans")
+        npl = sum(groups[2:])
+        periods.append({
+            "asof": day, "loan_groups_vnd": {f"group_{i}": v * 1_000_000 for i, v in enumerate(groups, 1)},
+            "gross_loans_vnd": gross * 1_000_000, "npl_vnd": npl * 1_000_000,
+            "general_allowance_vnd": general * 1_000_000, "specific_allowance_vnd": specific * 1_000_000,
+            "total_allowance_vnd": (general + specific) * 1_000_000,
+            "npl_ratio": npl / gross, "allowance_to_npl": (general + specific) / npl,
+        })
+    current, previous = periods
+    conflicts = []
+    for key, expected in (
+        ("bank_customer_loans_gross", current["gross_loans_vnd"]),
+        ("bank_customer_loan_allowance_signed", -current["total_allowance_vnd"]),
+    ):
+        observed = metrics.get(key, {}).get("value")
+        if observed is not None and observed != expected:
+            conflicts.append(key)
+    return {
+        "periods": periods, "source": source, "provider_statement_conflicts": conflicts,
+        "npl_ratio_change": current["npl_ratio"] - previous["npl_ratio"],
+        "allowance_to_npl_change": current["allowance_to_npl"] - previous["allowance_to_npl"],
+        "scope": "BIDV consolidated customer loans only. NPL = groups 3–5; coverage uses general plus specific customer-loan allowances as positive amounts. These accounting ratios do not establish regulatory capital adequacy or provision sufficiency.",
+    }
 
 
 def extend(book, add, *, valuation_raw=None, asof, observed_at):

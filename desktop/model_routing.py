@@ -81,6 +81,7 @@ class RoleModel(Runnable):
             )
         model = self.models.get(role, self.fallback)
         schema = self.schema
+        structured_retry = None
         plain_sentiment = False
         if self.runtime and self.runtime.guarded_sentiment(role):
             from desktop.grounding import GroundedSentimentReport
@@ -93,15 +94,35 @@ class RoleModel(Runnable):
 
             if schema is PortfolioDecision:
                 schema = ExecutablePortfolioDecision
+                from tradingagents.llm_clients.cli_client import CLIChatModel
+
+                if isinstance(model, CLIChatModel) and model.provider == "codex_cli":
+                    effort = "low" if model.cli_reasoning_effort in ("low", "medium") else "medium"
+                    structured_retry = model.model_copy(update={"cli_reasoning_effort": effort})
         if schema is not None:
             model = model.with_structured_output(schema, **self.schema_kwargs)
         elif self.tools is not None:
             model = model.bind_tools(self.tools, **self.tool_kwargs)
         if self.runtime and role in ROLE_NAMES:
             value = self.runtime.prompt(input, role)
-            result = self.runtime.invoke(
-                role, self.specs.get(role, {}), model, value, cfg, schema=schema
-            )
+            spec = self.specs.get(role, {})
+            try:
+                result = self.runtime.invoke(role, spec, model, value, cfg, schema=schema)
+            except TimeoutError:
+                if structured_retry is None:
+                    raise
+                retry_spec = {
+                    **spec, "provider": structured_retry.provider, "model": structured_retry.model_name,
+                    "effort": structured_retry.cli_reasoning_effort, "retry_reason": "structured_output_timeout",
+                }
+                self.runtime.emit("warning", {"message": (
+                    "Portfolio Manager hết thời gian. Đang thử lại một lần với cùng đầu vào "
+                    "và cùng định dạng quyết định."
+                )})
+                result = self.runtime.invoke(
+                    role, retry_spec, structured_retry.with_structured_output(schema, **self.schema_kwargs),
+                    value, cfg, schema=schema,
+                )
             if plain_sentiment:
                 from langchain_core.messages import AIMessage
 

@@ -31,6 +31,27 @@ def test_quarterly_release_fallback_respects_verified_edition_and_original_units
     assert revised["metrics"]["vn_release_underemployment"]["value"] == pytest.approx(0.0131)
 
 
+def test_november_industry_release_survives_api_outage_after_verified_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.time, "sleep", lambda *_: None)
+
+    class Offline:
+        headers = {}
+
+        def get(self, *args, **kwargs):
+            raise requests.ConnectionError("offline")
+
+    before = m.load("2026-12-03", tmp_path, now=datetime.fromisoformat("2026-12-03T08:30:00+07:00"), session=Offline())
+    assert before["metrics"]["vn_release_iip_manufacturing_yoy"]["value"] is None
+    after = m.load("2026-12-04", tmp_path, now=datetime.fromisoformat("2026-12-04T08:30:00+07:00"), session=Offline())
+    expected = {"mom": 0.036, "yoy": 0.186, "manufacturing_yoy": 0.193,
+                "power_yoy": 0.198, "water_yoy": 0.086, "mining_yoy": 0.082}
+    for name, value in expected.items():
+        metric = after["metrics"]["vn_release_iip_" + name]
+        assert metric["value"] == value and metric["asof"] == "2026-11"
+    receipt, = [row for row in after["releases"] if row.get("verified_at")]
+    assert len(receipt["extracted_facts"]) == 6 and len(receipt["content_sha256"]) == 64
+
+
 def post(kind="cpi"):
     title = (
         "Chỉ số giá tiêu dùng tháng Chín, quý III và 9 tháng năm 2026"

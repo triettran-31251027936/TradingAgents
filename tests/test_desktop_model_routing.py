@@ -87,6 +87,51 @@ def test_structured_and_manual_reflection_use_the_assigned_model():
     assert calls[1][1] == 'memory-model'
 
 
+@pytest.mark.parametrize("outcome", ["Hold", "Buy", "Sell"])
+def test_codex_portfolio_timeout_retries_same_prompt_and_executable_schema(tmp_path, monkeypatch, outcome):
+    from desktop import runtime_models
+    from tradingagents.agents.schemas import PortfolioDecision
+    from tradingagents.llm_clients.cli_client import CLIChatModel
+
+    calls, notices = [], []
+
+    def complete(model, prompt, schema):
+        calls.append((model.cli_reasoning_effort, prompt, schema))
+        if len(calls) == 1:
+            raise TimeoutError("Codex timed out")
+        return {
+            "rating": outcome, "executive_summary": "Evidence-based decision", "investment_thesis": "Thesis",
+            "execution": {"action": outcome, "quantity": 0 if outcome == "Hold" else 100,
+                          "limit_price": None if outcome == "Hold" else 29600,
+                          "rationale": "Virtual portfolio", "data_gaps": []},
+        }
+
+    monkeypatch.setattr(CLIChatModel, "_execute", complete)
+    monkeypatch.setattr(runtime_models, "portfolio_buy_coverage", lambda _: {"meets_minimum": True})
+    usage = runtime_models.TokenUsage()
+    model = CLIChatModel(
+        provider="codex_cli", executable="codex", runtime_dir=str(tmp_path),
+        model_name="gpt-6.1-sol", cli_reasoning_effort="high", callbacks=[usage],
+    )
+    role = "Portfolio Manager"
+    spec = {"provider": "codex_cli", "model": "gpt-6.1-sol", "effort": "high"}
+    runtime = runtime_models.Runtime({"data_cache_dir": str(tmp_path)}, quant={"ticker": "BID.VN"})
+    monkeypatch.setattr(runtime, "prompt", lambda value, _: [runtime_models.HumanMessage(content=value)])
+    monkeypatch.setattr(runtime, "_verify_input", lambda *_: {})
+    monkeypatch.setattr(runtime, "emit", lambda kind, payload: notices.append((kind, payload)))
+    routed = RoleModel(model, {}, runtime=runtime, specs={role: spec})
+    result = routed.with_structured_output(PortfolioDecision).invoke("same evidence", {"metadata": {"langgraph_node": role}})
+
+    assert result.execution.action == outcome and runtime.decision == result.model_dump(mode="json")
+    assert [call[0] for call in calls] == ["high", "medium"]
+    assert calls[0][1:] == calls[1][1:] and "execution" in calls[1][2]["properties"]
+    assert sum(kind == "warning" for kind, _ in notices) == 1
+    failed, retry = usage.summary()["items"]
+    assert failed["structured_output"] is retry["structured_output"] is True
+    assert failed["error_type"] == "TimeoutError"
+    assert retry["retry_reason"] == "structured_output_timeout"
+
+
 @pytest.mark.unit
 @pytest.mark.usefixtures('offline')
 def test_every_llm_role_routes_in_the_unmodified_real_graph(tmp_path, monkeypatch):

@@ -409,7 +409,7 @@ def load(asof, cache_dir, *, now=None, session=None):
                     {k: v for k, v in record.items() if k != "text"}
                     | {"extracted_facts": list(retained), "source_connection_status": status}
                 )
-    for release in published_facts(asof):
+    for release in published_facts(asof, cutoff=cutoff):
         added = []
         period = release["period"]
         for name, (value, unit) in release["metrics"].items():
@@ -436,6 +436,8 @@ def load(asof, cache_dir, *, now=None, session=None):
             output["releases"].append({
                 "title": release["title"],
                 "url": release["source_url"], "published": release["published"],
+                **({"content_sha256": release["content_sha256"]} if release.get("content_sha256") else {}),
+                **({"verified_at": release["verified_at"]} if release.get("verified_at") else {}),
                 **({"publication_index": release["publication_index"]} if release.get("publication_index") else {}),
                 **(
                     {"verified_edition_date": release["verified_edition_date"]}

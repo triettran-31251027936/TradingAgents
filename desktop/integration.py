@@ -226,9 +226,19 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
                     "reason": "Không dùng tài khoản tiền ảo cho lượt này; chỉ lưu decision.",
                 }
         elif quant:
+            timed_out = any(
+                item.get("role") == "Portfolio Manager" and item.get("structured_output") is True
+                and item.get("error_type") == "TimeoutError"
+                for item in result["usage"]["items"]
+            )
             result["paper_proposal"] = {
                 "status": "BLOCKED",
-                "reason": "Portfolio Manager chưa trả về decision có schema thực thi hợp lệ; không suy lệnh từ văn bản.",
+                "reason": (
+                    "Portfolio Manager hết thời gian khi tạo quyết định có cấu trúc. Báo cáo có thể có nhận định "
+                    "bằng văn bản, nhưng không có lệnh tiền ảo để duyệt."
+                    if timed_out else
+                    "Portfolio Manager chưa trả về decision có schema thực thi hợp lệ; không suy lệnh từ văn bản."
+                ),
             }
     vietnam.write_json(folder / "integration.json", result)
     return result
@@ -301,6 +311,28 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 "Các kỳ chín tháng lấy từ cùng một báo cáo. "
                 f"[Báo cáo gốc, mã số 10 và 30]({source['url']}#page={source['pdf_page']})\n\n"
             )
+            comparison = operating.get("nine_month_comparison") or {}
+            if comparison:
+                text += "#### Các khoản đóng góp vào thay đổi lợi nhuận hoạt động\n\n"
+                text += "Đơn vị triệu đồng. Chi phí mang dấu âm khi tính đóng góp.\n\n"
+                text += "| Mã số | Khoản mục | 9T/2025 trình bày lại | 9T/2026 | Chênh lệch |\n|---|---|---:|---:|---:|\n"
+                for row in comparison["signed_components"]:
+                    prior, current, change = (
+                        f"{row[key] // 1_000_000:,}".replace(",", ".")
+                        for key in ("previous_restated_vnd", "current_vnd", "change_vnd")
+                    )
+                    text += f"| {cell(row['line'])} | {cell(row['label'])} | {prior} | {current} | {change} |\n"
+                gain = f"{comparison['operating_profit_change_vnd'] // 1_000_000:,}".replace(",", ".")
+                text += f"\nCác khoản trên cộng lại bằng mức tăng lợi nhuận hoạt động **{gain} triệu đồng**.\n\n"
+            restatement = operating.get("restatement_9m_2025") or {}
+            if restatement:
+                operating_increase = f"{restatement['operating_profit_change_vnd'] // 1_000_000:,}".replace(",", ".")
+                pretax = f"{restatement['profit_before_tax_restated_vnd'] // 1_000_000:,}".replace(",", ".")
+                text += (
+                    f"Phân loại lại 9T/2025 làm lợi nhuận hoạt động tăng {operating_increase} triệu đồng và lợi nhuận khác "
+                    f"giảm cùng số tiền. Lợi nhuận trước thuế của kỳ vẫn là {pretax} triệu đồng. "
+                    f"[Thuyết minh 32]({restatement['source_url']})\n\n"
+                )
             ttm = operating.get("ttm_as_reported") or {}
             if ttm.get("status") == "available":
                 q4 = ttm["fourth_quarter_2025"]
@@ -310,15 +342,28 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     f"Từ {cell(ttm['period_start'])} đến {cell(ttm['period_end'])}, doanh thu thuần là "
                     f"{ttm['net_sales_vnd']:,} VND, lợi nhuận hoạt động là "
                     f"{ttm['operating_profit_vnd']:,} VND và biên lợi nhuận là {margin}. "
-                    f"Lợi nhuận hoạt động quý IV/2025 là {q4['operating_profit_vnd']:,} VND, "
+                    f"Phần chênh lệch quy về quý IV/2025 là {q4['operating_profit_vnd']:,} VND, "
                     "tính từ số cả năm đã kiểm toán trừ 9 tháng đầu năm công bố lần đầu. "
-                    "Tổng 12 tháng cộng quý IV/2025 với 9 tháng 2026, đi qua thời điểm thay đổi "
+                    "Tổng 12 tháng cộng phần chênh lệch đó với 9 tháng 2026, đi qua thời điểm thay đổi "
                     "cách trình bày kế toán. Dùng hai kỳ 9 tháng ở trên để so sánh cùng chuẩn trình bày. "
                     f"[Thuyết minh 32 về phân loại lại]({ttm['restatement_note_url']})\n\n"
                 )
+                if "profit_before_tax_vnd" in ttm:
+                    pretax = f"{ttm['profit_before_tax_vnd'] // 1_000_000:,}".replace(",", ".")
+                    text += f"Lợi nhuận trước thuế 12 tháng theo cùng cách tính là **{pretax} triệu đồng**.\n\n"
                 for doc in ttm["sources"]:
                     text += f"- [{cell(doc['name'])}]({doc['url']}#page={doc['pdf_page']})\n"
                 text += "\n"
+            first_q4 = operating.get("q4_2025_first_release") or {}
+            if first_q4.get("status") == "verified":
+                first_q4_source = first_q4["source"]
+                first_profit = f"{first_q4['operating_profit_vnd'] // 1_000_000:,}".replace(",", ".")
+                text += (
+                    f"Báo cáo quý IV/2025 công bố lần đầu ghi **{first_profit} triệu đồng** lợi nhuận hoạt động. "
+                    "Chênh lệch lấy cả năm kiểm toán trừ 9 tháng có thể bao gồm điều chỉnh kiểm toán "
+                    "liên quan đến các quý trước. "
+                    f"[Báo cáo quý IV/2025]({first_q4_source['url']}#page={first_q4_source['pdf_page']})\n\n"
+                )
         notes = q.get("debt_notes") or {}
         if notes.get("status") == "available":
             text += "\n### Số dư trái phiếu theo tháng đáo hạn công bố\n\n"
@@ -355,6 +400,20 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
 
         if q.get("bank_reconciliation"):
             text += "\n### Chỉ tiêu ngân hàng\n\nTỷ số kế toán dư nợ/tiền gửi không phải LDR theo quy định NHNN. Tỷ số provider được giữ riêng, có thể mang dấu chi phí/dự phòng âm; phương pháp và cửa sổ tính chưa được đối soát từ thuyết minh. TTM tự tính chỉ dùng các quý liên tiếp đã đối chiếu với báo cáo năm.\n\n"
+            credit = q["bank_reconciliation"].get("issuer_credit_quality")
+            if credit:
+                url = credit["source"]["url"]
+                text += "#### Chất lượng tín dụng theo công bố BIDV\n\n"
+                text += "| Cuối kỳ | Nợ nhóm 3–5 (triệu đồng) | Tỷ lệ nợ xấu | Dự phòng / nợ xấu |\n|---|---:|---:|---:|\n"
+                for item in credit["periods"]:
+                    npl = f"{item['npl_vnd'] // 1_000_000:,}".replace(",", ".")
+                    ratio = f"{item['npl_ratio']:.2%}".replace(".", ",")
+                    coverage = f"{item['allowance_to_npl']:.2%}".replace(".", ",")
+                    text += f"| {cell(item['asof'])} | {npl} | {ratio} | {coverage} |\n"
+                text += (
+                    "\nPhạm vi gồm cho vay khách hàng hợp nhất. Tỷ lệ bao phủ dùng tổng dự phòng chung và cụ thể. "
+                    f"[Thuyết minh phân loại nợ]({url}#page=21) · [Thuyết minh dự phòng]({url}#page=22)\n\n"
+                )
         text += "| Metric | Value | Unit | As of | Formula / source |\n|---|---:|---|---|---|\n"
         for name, m in q["metrics"].items():
             values = (
