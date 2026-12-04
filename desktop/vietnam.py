@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 88
+VERSION = 89
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1567,10 +1567,12 @@ def load(
                 sources.extend(stock_action_evidence.get("sources", ()))
                 warnings.extend(stock_action_evidence.get("warnings", ()))
         issuer_outlook = {}
+        filings = None
         market_risk = None
         if not prices_only:
             from desktop.benchmark_risk import evidence as market_risk_evidence
             from desktop.issuer_outlook import load as load_issuer_outlook
+            from desktop.issuer_filings import catalog as issuer_filings
 
             rights = [
                 row for section in ("stock_rights", "upcoming_stock_rights")
@@ -1579,6 +1581,9 @@ def load(
             issuer_outlook = load_issuer_outlook(ticker, asof, cache_dir, metrics, stock_rights=rights)
             sources.extend(issuer_outlook.get("sources", ()))
             warnings.extend(issuer_outlook.get("warnings", ()))
+            filings = issuer_filings(ticker + ".VN", asof, cache_dir)
+            if filings:
+                warnings.extend(filings["warnings"])
 
             market_risk = market_risk_evidence(prices, benchmark)
             market_risk["source_receipts"] = [
@@ -1597,6 +1602,7 @@ def load(
             "benchmark": benchmark,
             "market_risk": market_risk,
             "issuer_outlook": issuer_outlook,
+            "filings_catalog": filings,
             "history_coverage": {
                 "requested_candles": price_count,
                 "requested_start": history_start,
@@ -1744,6 +1750,8 @@ def capsule(bundle, *, compact=False):
         decoded["earnings_notes"] = bundle["earnings_notes"]
     if bundle.get("issuer_outlook"):
         decoded["issuer_outlook"] = bundle["issuer_outlook"]
+    if bundle.get("filings_catalog"):
+        decoded["filings_catalog"] = bundle["filings_catalog"]
     if bundle.get("operating_disclosure"):
         decoded["operating_disclosure"] = bundle["operating_disclosure"]
     if bundle.get("debt_notes"):

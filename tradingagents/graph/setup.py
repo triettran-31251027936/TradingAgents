@@ -1,5 +1,6 @@
 import logging
 from collections import Counter
+from dataclasses import replace
 from typing import Any, TypedDict
 
 from langchain_core.messages import HumanMessage
@@ -107,7 +108,8 @@ class GraphSetup:
         self.max_tool_rounds = max_tool_rounds
 
     def setup_graph(
-        self, selected_analysts=("market", "social", "news", "fundamentals"), memory_node=None
+        self, selected_analysts=("market", "social", "news", "fundamentals"), memory_node=None,
+        *, fundamentals_tools=(),
     ):
         """Set up and compile the agent workflow graph.
 
@@ -119,6 +121,7 @@ class GraphSetup:
                 - "fundamentals": Fundamentals analyst
             memory_node: Node that settles past decisions and returns the run's
                 ``past_context``. It runs alongside the analysts.
+            fundamentals_tools: Additional document tools available on this run.
         """
         plan = build_analyst_execution_plan(selected_analysts)
 
@@ -142,8 +145,12 @@ class GraphSetup:
         workflow = StateGraph(AgentState)
 
         for spec in plan.specs:
-            workflow.add_node(spec.agent_node,
-                              _analyst_graph(spec, analyst_factories[spec.key](), self.max_tool_rounds))
+            if spec.key == "fundamentals" and fundamentals_tools:
+                spec = replace(spec, tools=spec.tools + tuple(fundamentals_tools))
+                agent = create_fundamentals_analyst(self.quick_thinking_llm, tools=spec.tools)
+            else:
+                agent = analyst_factories[spec.key]()
+            workflow.add_node(spec.agent_node, _analyst_graph(spec, agent, self.max_tool_rounds))
 
         workflow.add_node("Bull Researcher", bull_researcher_node)
         workflow.add_node("Bear Researcher", bear_researcher_node)

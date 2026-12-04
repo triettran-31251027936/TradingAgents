@@ -435,22 +435,41 @@ def test_desktop_vietnam_full_graph_reaches_typed_pending_proposal(
     tmp_path, monkeypatch, offline, execution_action
 ):
     """Original production nodes + desktop routing/tools; scripted inference only."""
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     import tradingagents.llm_clients as clients
-    from desktop import integration, vietnam
+    from desktop import insider_vietnam, integration, vietnam
     from desktop.grounding import GroundedSentimentReport, ledger
     from desktop.profiles import balanced_routes
     from desktop.runtime_models import ExecutablePortfolioDecision, TokenUsage, messages
+    from tests.test_desktop_vn_insider import ms, row
 
-    target = datetime.now(vietnam.TZ).date().isoformat()
+    observed = datetime.now(vietnam.TZ)
+    target = observed.date().isoformat()
     for key in ("symbol", "ticker"):
         monkeypatch.setitem(ARGS, key, "VCB.VN")
     for key in ("curr_date", "end_date"):
         monkeypatch.setitem(ARGS, key, target)
     monkeypatch.setitem(ARGS, "start_date", "2025-01-01")
     dates = pd.bdate_range(end=target, periods=60)
-    book = {k: {"fields": {}, "quarters": [], "years": []} for k in ("income", "balance", "cash")}
+    book = {
+        k: {
+            "fields": {"fixture": "Published fixture"},
+            "quarters": [{
+                "yearReport": observed.year, "lengthReport": (observed.month - 1) // 3 + 1,
+                "publicDate": target, "fixture": 1,
+            }],
+            "years": [],
+        }
+        for k in ("income", "balance", "cash")
+    }
+    last_week = (observed.date() - timedelta(days=7)).isoformat()
+    records, warnings, future = insider_vietnam.normalize(
+        [row(Stock="VCB", PublishedDate=ms(last_week), PlanBeginDate=ms(last_week),
+             PlanEndDate=ms(last_week), RealEndDate=ms(last_week), OrderDate=ms(last_week))],
+        "VCB", target, observed,
+    )
+    assert len(records) == 1 and not warnings and not future
     quant = {
         "ticker": "VCB.VN",
         "company_name": "VCB offline fixture",
@@ -469,6 +488,16 @@ def test_desktop_vietnam_full_graph_reaches_typed_pending_proposal(
         ],
         "statements": book,
         "news": [],
+        "news_coverage": {
+            "status": "empty_sample", "start_date": last_week, "end_date": target,
+            "pages_received": 1, "provider_last_page_reached": True, "items_retained": 0,
+        },
+        "insider_dealings": {
+            "ticker": "VCB.VN", "status": "available", "asof": target,
+            "first_observed_at": observed.isoformat(), "retrieved_at": observed.isoformat(),
+            "source_url": "https://example.test/insiders", "source_page": "https://example.test/insiders",
+            "records": records, "retrieved_count": 1, "source_total": 1,
+        },
         "metrics": {
             k: {
                 "value": v,
@@ -481,6 +510,8 @@ def test_desktop_vietnam_full_graph_reaches_typed_pending_proposal(
             for k, v in {
                 "close": 10000.0,
                 "adv20": 1000000.0,
+                "rsi": 52.0,
+                "macd": 25.0,
                 "volatility20_annual": 0.2,
                 "historical_var95_1d": 0.02,
             }.items()
@@ -493,6 +524,7 @@ def test_desktop_vietnam_full_graph_reaches_typed_pending_proposal(
         "sources": [],
         "fingerprint": "vn-full-graph-fixture",
     }
+    assert vietnam.portfolio_buy_coverage(quant)["meets_minimum"]
 
     tool_results = []
 

@@ -134,7 +134,7 @@ class RoleModel(Runnable):
 
 
 def apply_role_models(graph, routes, callbacks=(), runtime=None):
-    """Rebuild the same upstream GraphSetup with routed LLM transports only."""
+    """Reuse the upstream graph with routed LLMs and run-scoped document tools."""
     if not routes and runtime is None:
         return graph
     from tradingagents.graph.setup import GraphSetup
@@ -187,8 +187,15 @@ def apply_role_models(graph, routes, callbacks=(), runtime=None):
     graph.graph_setup = GraphSetup(
         quick, deep, graph.conditional_logic, graph.config["max_tool_rounds"]
     )
+    extensions = {}
+    if runtime and runtime.quant:
+        filing_catalog = runtime.quant.get("filings_catalog") or {}
+        if filing_catalog.get("filings"):
+            from desktop.issuer_filings import tools_for
+
+            extensions["fundamentals_tools"] = tools_for(filing_catalog, graph.config["data_cache_dir"])
     graph.workflow = graph.graph_setup.setup_graph(
-        graph.selected_analysts, memory_node=graph._memory_step
+        graph.selected_analysts, memory_node=graph._memory_step, **extensions
     )
     graph.graph = graph.workflow.compile()
     return graph

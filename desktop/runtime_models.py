@@ -240,7 +240,7 @@ class Runtime:
             "market_snapshot", "latest_financial_statements", "insider_dealings",
             "domestic_social", "company_news", "domestic_macro", "market_news", "cash_dividends",
             "operating_disclosure", "valuation_reconciliation", "market_risk", "relative_valuation", "portfolio_risk",
-            "issuer_outlook", "stock_actions",
+            "issuer_outlook", "stock_actions", "filings_catalog",
         )
         return {
             "role": role,
@@ -376,6 +376,13 @@ class Runtime:
                     "latest published period per statement and frequency. Use the original tools for "
                     "older periods. Respect publication dates and the stated cash-flow representation.\n"
                 )
+                if (self.quant.get("filings_catalog") or {}).get("filings"):
+                    text += (
+                        "\nISSUER FILINGS: The filings tool lists verified document editions and section IDs. "
+                        "Use filing_section for the relevant note before interpreting unfamiliar concepts or "
+                        "periods. Cite the returned PDF page. OCR and embedded text may scramble tables; "
+                        "use the canonical verified metrics for exact numbers and distinguish conflicting bases.\n"
+                    )
             if (self.quant.get("market_risk") or {}).get("status") == "available":
                 text += (
                     "\nmarket_risk contains realized close-series returns, drawdown and benchmark regressions "

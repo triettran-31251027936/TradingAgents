@@ -31,8 +31,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local desktop paper account; no live broker transport.
-desktop = ["backtrader==1.9.78.123", "numpy>=2.0", "beautifulsoup4>=4.12", "openpyxl>=3.1", "websockets>=15"]
+# Desktop data readers and local paper trading.
+desktop = [
+    "backtrader==1.9.78.123", "numpy>=2.0", "beautifulsoup4>=4.12",
+    "openpyxl>=3.1", "websockets>=15", "pypdfium2>=4.30,<6", "Pillow>=10",
+]
 dev = [
     "ruff>=0.16",
     "pytest>=8.0",
