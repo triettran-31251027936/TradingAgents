@@ -31,6 +31,20 @@ A complete `config.json`:
 }
 ```
 
+### Vietnam desktop snapshots
+
+`TRADINGAGENTS_VN_SNAPSHOT` points to the Trading Agents desktop's `quantitative.json` for a headless
+question (`-p`). The question uses the snapshot date and local source. Use the explicit `BID.VN` symbol
+or the matching exchange-qualified symbol. Quotes are archived closing prices. Price history includes
+the retained VN-Index benchmark when present. Statements include the Vietnamese provider's date of
+publication and units. Cash flow periods are shown as reported.
+
+Sessions and memory for this mode stay under the file's SHA-256 in `vietnam-snapshots/` inside the
+TradingAgents directory. Use the same file for `--resume` or `--continue`. Tauric session sync is
+disabled for these turns. This mode currently serves quotes, daily history, issuer profiles and their
+verified closing-date valuation multiples, plus income, balance and cash-flow statements. Other data
+capabilities, such as estimates and full news articles, are reported as unavailable.
+
 | Environment variable                                                                              | Sets                                                                               |
 | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `TRADINGAGENTS_MODEL`                                                                             | the model, as `provider/id` (or the server's model, with `TRADINGAGENTS_BASE_URL`) |

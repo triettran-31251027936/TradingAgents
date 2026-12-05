@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { vietnamSnapshot } from "../dist/data/vietnam/provider.js";
+
+const date = "2026-12-04";
+const bar = (date, close) => ({
+  date,
+  close,
+  open: close - 50,
+  high: close + 100,
+  low: close - 150,
+  volume: 1000,
+});
+const row = (quarter, date, values = {}) => ({
+  ticker: "BID",
+  yearReport: 2026,
+  lengthReport: quarter,
+  publicDate: `${date}T00:00:00`,
+  net: 8350000000000,
+  eps: 500,
+  ...values,
+});
+const statements = () => ({
+  fields: { net: "Net income", eps: "EPS basic (VND)", absent: "Unavailable line" },
+  quarters: [row(2, "2026-08-04"), row(3, "2026-10-30"), row(3, "2026-12-12", { net: -1 })],
+  years: [row(5, "2026-03-31", { yearReport: 2025 })],
+});
+const snapshot = () => ({
+  ticker: "BID.VN",
+  company_name: "BID test fixture",
+  exchange: "HOSE",
+  currency: "VND",
+  analysis_date: date,
+  provider: "Vietcap public market data",
+  fingerprint: "a".repeat(64),
+  prices: [bar("2026-12-03", 29600), bar(date, 29900)],
+  benchmark: [bar("2026-12-03", 1600), bar(date, 1659.55)],
+  price_basis: { description: "Unadjusted close from the fixture" },
+  statements: { income: statements(), balance: statements(), cash: statements() },
+  sources: [{ name: "income", url: "https://iq.vietcap.com.vn/statements/income" }],
+  metrics: {
+    pe_ttm: { value: 6.72, unit: "ratio", status: "available", asof: date },
+    pb: { value: 1.18, unit: "ratio", status: "available", asof: date },
+    cash_dividend_yield_365d: { value: 10, unit: "fraction", status: "available", asof: "2026-12-05" },
+  },
+});
+
+test("archive respects publication cutoff, preserves units and pages distinct periods", async () => {
+  const { provider } = vietnamSnapshot(snapshot());
+  const read = provider.capabilities.statements.statement;
+  const request = { statement: "income_statement", periodType: "quarterly", limit: 1 };
+  const page = await read("HOSE:BID", request);
+  assert.equal(page.periods[0].period_end, "2026-09-30");
+  assert.equal(page.periods[0].publication.date, "2026-10-30");
+  assert.deepEqual(
+    page.periods[0].lines.map(({ value, unit }) => [value, unit]),
+    [
+      [8350000000000, "VND"],
+      [500, "VND/share"],
+      [null, "VND"],
+    ],
+  );
+  assert.equal(
+    (await read("security:BID.VN", { ...request, after: page.next_cursor })).periods[0].period_end,
+    "2026-06-30",
+  );
+  await assert.rejects(read("VCB.VN", request), { kind: "no_data" });
+  await assert.rejects(read("BID.VN", { ...request, after: "2026-10-30" }), { kind: "invalid" });
+  const cash = await read("BID.VN", { ...request, statement: "cash_flow" });
+  assert.match(cash.periods[0].publication.basis, /cumulative versus discrete/);
+});
+
+test("archive keeps BID and VN-Index separate and rejects future or duplicate bars", async () => {
+  const { provider } = vietnamSnapshot(snapshot());
+  const [bid, index] = await provider.capabilities.priceHistory.dailyPair(["BID.VN", "VNINDEX.VN"], {
+    from: "2026-12-03",
+    to: date,
+  });
+  assert.equal(bid.bars.at(-1).close, 29900);
+  assert.equal(index.bars.at(-1).close, 1659.55);
+  assert.equal(index.instrument.currency, undefined);
+  const profile = await provider.capabilities.profiles.profile("BID.VN");
+  assert.equal(profile.pe_ratio, 6.72);
+  assert.equal(profile.price_to_book, 1.18);
+  assert.equal(profile.dividend_yield, undefined);
+  const quotes = await provider.capabilities.quotes.many(["BID.VN", "VNINDEX.VN", "VCB.VN"]);
+  assert.deepEqual(
+    quotes.quotes.map(({ quote }) => quote.price),
+    [29900, 1659.55],
+  );
+  assert.deepEqual(
+    quotes.errors.map(({ instrument, kind }) => [instrument, kind]),
+    [["VCB.VN", "no_data"]],
+  );
+  const newer = snapshot();
+  newer.prices.push(bar("2026-12-07", 99999));
+  assert.throws(() => vietnamSnapshot(newer), /on or before the analysis date/);
+  const duplicate = snapshot();
+  duplicate.prices.push(bar(date, 40100));
+  assert.throws(() => vietnamSnapshot(duplicate), /must be unique/);
+});
+
+function cli(args, env) {
+  const entry = fileURLToPath(new URL("../dist/cli/main.js", import.meta.url));
+  const child = spawn(process.execPath, [entry, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "",
+    stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (value) => {
+    stdout += value;
+  });
+  child.stderr.setEncoding("utf8").on("data", (value) => {
+    stderr += value;
+  });
+  return once(child, "close").then(([code]) => ({ code, stdout, stderr }));
+}
+
+test("original headless CLI returns BID price and BCTC citations through its own tools", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ta-vietnam-smoke-"));
+  const file = join(dir, "snapshot.json");
+  const second = join(dir, "other-snapshot.json");
+  const received = [];
+  const server = createServer(async (req, res) => {
+    const frames = [];
+    for await (const frame of req) frames.push(frame);
+    const request = JSON.parse(Buffer.concat(frames).toString("utf8"));
+    const tools = request.messages.filter((message) => message.role === "tool");
+    received.push(tools);
+    const call = (index, name, args) => ({
+      index,
+      id: `fixture-${index}`,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    });
+    const delta = tools.length
+      ? {
+          role: "assistant",
+          content:
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3].",
+        }
+      : {
+          role: "assistant",
+          tool_calls: [
+            call(0, "price_history", { symbol: "BID.VN", period: "5d", end: date }),
+            call(1, "statements", { symbol: "BID.VN", statement: "income_statement", periods: 1 }),
+            call(2, "profile", { symbol: "BID.VN" }),
+          ],
+        };
+    const chunk = (delta, finish_reason = null, usage) => ({
+      id: "fixture",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "fixture",
+      choices: [{ index: 0, delta, finish_reason }],
+      usage,
+    });
+    const parts = [
+      chunk(delta),
+      chunk({}, tools.length ? "stop" : "tool_calls", {
+        prompt_tokens: 10,
+        completion_tokens: 10,
+        total_tokens: 20,
+      }),
+    ];
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`${parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join("")}data: [DONE]\n\n`);
+  });
+  try {
+    await writeFile(file, JSON.stringify(snapshot()));
+    await writeFile(second, JSON.stringify({ ...snapshot(), company_name: "Other archive" }));
+    await writeFile(
+      join(dir, "config.json"),
+      JSON.stringify({ providers: { "openai-compatible": { contextWindow: 131072 } } }),
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const env = {
+      PATH: process.env.PATH,
+      TRADINGAGENTS_HOME: dir,
+      TRADINGAGENTS_VN_SNAPSHOT: file,
+      TRADINGAGENTS_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
+      TRADINGAGENTS_MODEL: "fixture",
+      TRADINGAGENTS_SYNC: "off",
+      TRADINGAGENTS_NO_UPDATE_CHECK: "1",
+    };
+    const result = await cli(["-p", "Summarize BID's price and income statement.", "--json"], env);
+    assert.equal(result.code, 0, result.stderr);
+    const events = result.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).event);
+    const completed = events.find(({ type }) => type === "turn.completed");
+    assert.deepEqual(completed.sources.map(({ tool }) => tool).sort(), [
+      "price_history",
+      "profile",
+      "statements",
+    ]);
+    assert.ok(completed.sources.every(({ source }) => /Trading Agents Vietnam archive/.test(source)));
+    const context = JSON.stringify(received.flat());
+    assert.match(context, /29,900|29900/);
+    assert.match(context, /2026-10-30/);
+    assert.match(context, /8,350,000,000,000|8350000000000|8.35T/);
+    assert.match(context, /VND/);
+    assert.match(context, /1\.18/);
+    const archives = join(dir, "vietnam-snapshots");
+    const [scope] = await readdir(archives);
+    const bySession = await readdir(join(archives, scope, "sessions"));
+    const [sessionFile] = bySession.filter((name) => name.endsWith(".jsonl"));
+    const id = sessionFile.replace(/\.jsonl$/, "");
+    const continued = await cli(["--resume", id, "-p", "Resume BID", "--json"], env);
+    assert.equal(continued.code, 0, continued.stderr);
+    assert.match(continued.stdout, /"session.resumed"/);
+    const requests = received.length;
+    const mismatch = await cli(["--resume", id, "-p", "Resume BID", "--json"], {
+      ...env,
+      TRADINGAGENTS_VN_SNAPSHOT: second,
+    });
+    assert.notEqual(mismatch.code, 0);
+    assert.equal(received.length, requests);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

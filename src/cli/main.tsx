@@ -5,7 +5,9 @@
  * The command line. Commands that need no model (help, version, key) run without settings;
  * a question needs a configured model. Only the interactive session mounts the terminal UI.
  */
+import { join } from "node:path";
 import {
+  ENV,
   limitFlags,
   loadSettings,
   type Paths,
@@ -22,6 +24,7 @@ import {
   type RouteName,
   VERSION,
 } from "../contracts/index.js";
+import { loadVietnamSnapshot } from "../data/vietnam/provider.js";
 import {
   agentLimitProblems,
   type Catalog,
@@ -122,6 +125,14 @@ async function main(argv: string[]): Promise<number> {
     return EXIT_USAGE;
   }
   const headless = values.prompt !== undefined;
+  const archivePath = process.env[ENV.vietnamSnapshot];
+  if (archivePath && !headless) {
+    toErr(`${ENV.vietnamSnapshot} requires a headless question (-p).\n`);
+    return EXIT_USAGE;
+  }
+  const archive = archivePath ? await loadVietnamSnapshot(archivePath) : undefined;
+  // Only a session built with the exact same file may resume against this archive.
+  const sessionHome = archive ? join(paths.home, "vietnam-snapshots", archive.fileDigest) : paths.home;
   if (!headless && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     toErr(`${message("cli.needsTerminal", { app: APP_NAME })}\n`);
     return EXIT_USAGE;
@@ -132,11 +143,11 @@ async function main(argv: string[]): Promise<number> {
   };
   // A resumed session runs on the model it ran on, unless one is given now; its key is the one found now.
   const resuming =
-    values.resume ?? (values.continue ? (await listSessions(paths.home, { limit: 1 }))[0]?.id : undefined);
+    values.resume ?? (values.continue ? (await listSessions(sessionHome, { limit: 1 }))[0]?.id : undefined);
   // A session named that is only in the Tauric account is copied here first (sync on, with a key), so it
   // opens on its own route as any session here does.
   let copied = false;
-  if (values.resume !== undefined && !(await isHere(paths.home, values.resume))) {
+  if (!archive && values.resume !== undefined && !(await isHere(sessionHome, values.resume))) {
     const saved = await loadSettings(process.env, { paths });
     if (saved.sync && saved.tauricKey) {
       try {
@@ -157,7 +168,7 @@ async function main(argv: string[]): Promise<number> {
         .canUsePlan()
         .catch(() => false),
     savedRoute: async () =>
-      resuming !== undefined && values.model === undefined ? savedRoute(paths.home, resuming) : undefined,
+      resuming !== undefined && values.model === undefined ? savedRoute(sessionHome, resuming) : undefined,
   };
   let startup = await resolveStartup(modelFlags, startupDeps, { interactive: !headless });
   // Nothing usable: the setup, then the same choice again with what it saved.
@@ -263,7 +274,13 @@ async function main(argv: string[]): Promise<number> {
           ...(context.input ? { input: context.input } : {}),
           ...(context.output ? { output: context.output } : {}),
         },
-        dataDir: paths.home,
+        dataDir: sessionHome,
+        ...(archive
+          ? {
+              providers: { vietnam: archive.provider },
+              today: new Date(`${archive.asof}T12:00:00+07:00`),
+            }
+          : {}),
         chatgptAuthPath: paths.chatgptAuth,
         secrets: liveKeys,
         // A question the agent asks needs a person to answer it: none is there in a headless run.
@@ -272,7 +289,7 @@ async function main(argv: string[]): Promise<number> {
         ...init,
       });
     // Sessions are copied to Tauric only when sync is on, and never without a Tauric key.
-    const sync = chosen.sync && chosen.tauricKey ? syncTo(chosen.tauricKey, model) : undefined;
+    const sync = !archive && chosen.sync && chosen.tauricKey ? syncTo(chosen.tauricKey, model) : undefined;
     return { model, context, build, sync };
   };
   const first = await runOn({ ...settings, model: settings.model });
@@ -334,7 +351,7 @@ async function main(argv: string[]): Promise<number> {
   let session: Session;
   try {
     session = await openSession(
-      paths.home,
+      sessionHome,
       values,
       resuming,
       modelReplayKey(model),
@@ -343,7 +360,7 @@ async function main(argv: string[]): Promise<number> {
       syncSetup,
     );
     // The route was read before the session was taken: a turn another run added since may have moved it.
-    if (ran && resuming !== undefined && !sameRoute(await savedRoute(paths.home, resuming), ran)) {
+    if (ran && resuming !== undefined && !sameRoute(await savedRoute(sessionHome, resuming), ran)) {
       await session.close();
       throw new SessionError(message("session.changedWhileOpening"));
     }

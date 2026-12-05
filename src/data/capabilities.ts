@@ -198,7 +198,12 @@ export type Registrant = {
 export type Succession = { registrants: Registrant[]; stopsAt: string[] };
 export type Statement = {
   instrument?: Instrument | null;
-  periods: { period_end: string; lines: StatementLine[] }[];
+  periods: {
+    period_end: string;
+    lines: StatementLine[];
+    /** Publication of the record when supplied outside SEC accession-based facts. */
+    publication?: { date: string; source_url?: string; basis?: string };
+  }[];
   succession: Succession;
   next_cursor?: string | null;
 };

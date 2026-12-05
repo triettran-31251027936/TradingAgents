@@ -1,6 +1,6 @@
 // Copyright 2026 Tauric Research
 // SPDX-License-Identifier: Apache-2.0
-/** Income statement, balance sheet or cash flow of one company, from its SEC filings. */
+/** Income statement, balance sheet or cash flow of one company, from dated source records. */
 import { z } from "zod";
 import { message } from "../contracts/index.js";
 import type { Statements } from "../data/capabilities.js";
@@ -36,6 +36,9 @@ const PERIOD = z.object({
   label: z.string(),
   /** The filings its values come from. */
   filings: z.array(z.string()),
+  publication_date: z.string().optional(),
+  publication_url: z.string().optional(),
+  reported_basis: z.string().optional(),
   /** A quarter whose values all come from an annual report: a fourth quarter is not filed on its own. */
   from_annual_report: z.boolean().default(false),
   lines: z.array(LINE),
@@ -56,9 +59,9 @@ export function statementsTool(statements: Statements) {
   return defineTool({
     name: "statements",
     description:
-      "One financial statement of a US-listed company from its SEC filings, newest period first, each value with the " +
-      "filing it comes from. Up to 3 periods per call; page with `after`. Every line can be referenced, such as " +
-      `${referenceTo("e4", "periods[0].lines")}. For trailing twelve months, add the last four quarters with calc.`,
+      "One financial statement of a supported company, newest period first, with the filing or dated source record. " +
+      "Up to 3 periods per call; page with `after`. Every line can be referenced, such as " +
+      `${referenceTo("e4", "periods[0].lines")}. Verify that flows are discrete quarters before summing them for TTM.`,
     kind: "data",
     parallelSafe: true,
     input: z.object({
@@ -126,6 +129,9 @@ export function statementsTool(statements: Statements) {
           end: period.period_end,
           label: labelOf(period.period_end),
           filings: [...filings.values()],
+          ...(period.publication ? { publication_date: period.publication.date } : {}),
+          ...(period.publication?.source_url ? { publication_url: period.publication.source_url } : {}),
+          ...(period.publication?.basis ? { reported_basis: period.publication.basis } : {}),
           from_annual_report:
             period_type === "quarterly" &&
             sources.length > 0 &&
@@ -159,7 +165,10 @@ export function statementsTool(statements: Statements) {
         : [];
       const blocks = answer.periods.map((period) => {
         const span = period.start ? `${period.start} to ${period.end}` : `at ${period.end}`;
-        const title = `${span}${period.label ? `, ${period.label}` : ""} (from ${period.filings.join("; ") || "no filing named"})${period.from_annual_report ? "; this quarter's values come from the annual report (10-K), as a fourth quarter is not filed on its own: say so when you cite them" : ""}`;
+        const origin = period.publication_date
+          ? `published ${period.publication_date}${period.publication_url ? `, ${period.publication_url}` : ""}`
+          : `from ${period.filings.join("; ") || "no filing named"}`;
+        const title = `${span}${period.label ? `, ${period.label}` : ""} (${origin})${period.from_annual_report ? "; this quarter's values come from the annual report (10-K), as a fourth quarter is not filed on its own: say so when you cite them" : ""}${period.reported_basis ? `; ${period.reported_basis}` : ""}`;
         const lines = period.lines.map((line) => {
           const value =
             line.value === null ? "no value" : `${amount(line.value)} ${line.unit ?? ""}`.trimEnd();

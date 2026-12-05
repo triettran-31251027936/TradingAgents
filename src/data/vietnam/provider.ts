@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: Apache-2.0
+/** The dated Vietnamese evidence exported by the Trading Agents desktop. */
+
+import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
+import { z } from "zod";
+import { addDays, isCalendarDate } from "../../contracts/index.js";
+import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement } from "../capabilities.js";
+import { DataError } from "../errors.js";
+import { parseInstrument } from "../instrument-key.js";
+
+const SOURCE = "Vietcap public data, Trading Agents Vietnam archive";
+const WINDOW = 32 * 1024 * 1024;
+const DAY = z.string().refine(isCalendarDate);
+const BAR = z
+  .object({
+    date: DAY,
+    open: z.number().positive(),
+    high: z.number().positive(),
+    low: z.number().positive(),
+    close: z.number().positive(),
+    volume: z.number().nonnegative(),
+  })
+  .refine(({ open, high, low, close }) => low <= Math.min(open, close) && high >= Math.max(open, close));
+const ROW = z
+  .object({
+    ticker: z.string(),
+    yearReport: z.number().int().min(1900).max(9999),
+    lengthReport: z.number().int().min(1).max(5),
+    publicDate: z.string(),
+  })
+  .catchall(z.unknown());
+const STATEMENT = z.object({
+  fields: z.record(z.string(), z.string()),
+  quarters: z.array(ROW),
+  years: z.array(ROW),
+});
+const METRIC = z.object({ value: z.unknown(), unit: z.string(), asof: z.string(), status: z.string() });
+const SNAPSHOT = z.object({
+  ticker: z.string().regex(/^[A-Z0-9]{2,12}\.VN$/),
+  company_name: z.string().max(300),
+  exchange: z.enum(["HOSE", "HNX", "UPCOM"]),
+  currency: z.literal("VND"),
+  analysis_date: DAY,
+  provider: z.literal("Vietcap public market data"),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  prices: z.array(BAR).min(1),
+  benchmark: z.array(BAR).default([]),
+  price_basis: z.object({ description: z.string().max(4000).optional() }),
+  statements: z.object({ income: STATEMENT, balance: STATEMENT, cash: STATEMENT }),
+  sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
+  metrics: z
+    .object({
+      market_cap_at_canonical_close: METRIC.optional(),
+      pe_ttm: METRIC.optional(),
+      pb: METRIC.optional(),
+      cash_dividend_yield_365d: METRIC.optional(),
+    })
+    .default({}),
+  company_profile: z
+    .object({
+      ticker: z.string().optional(),
+      status: z.string(),
+      observed_at: z.string(),
+      sector: z.string().nullish(),
+      description_en: z.string().optional(),
+      description_vi: z.string().optional(),
+    })
+    .nullish(),
+});
+
+type Snapshot = z.infer<typeof SNAPSHOT>;
+type Row = z.infer<typeof ROW>;
+type Bars = z.infer<typeof BAR>[];
+type StatementKind = keyof Snapshot["statements"];
+
+const KINDS = { income_statement: "income", balance_sheet: "balance", cash_flow: "cash" } as const;
+
+export async function loadVietnamSnapshot(path: string) {
+  const file = await open(path, "r");
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size < 1 || info.size > WINDOW)
+      throw new Error("The Vietnam snapshot must be a regular JSON file of at most 32 MiB.");
+    const bytes = await file.readFile();
+    return {
+      ...vietnamSnapshot(JSON.parse(bytes.toString("utf8"))),
+      fileDigest: createHash("sha256").update(bytes).digest("hex"),
+    };
+  } finally {
+    await file.close();
+  }
+}
+
+function fail(kind: "unsupported" | "no_data" | "invalid" | "unavailable", message: string): never {
+  throw new DataError(kind, message, { source: SOURCE });
+}
+
+function statementUrl(snapshot: Snapshot, kind: StatementKind) {
+  const value = snapshot.sources.find((source) => source.name === kind)?.url;
+  if (!value) return undefined;
+  try {
+    const source = new URL(value);
+    if (source.origin === "https://iq.vietcap.com.vn" && !source.username && !source.password)
+      return source.toString();
+  } catch {
+    // An unrecognized receipt is omitted; the dataset still names Vietcap.
+  }
+  return undefined;
+}
+
+function lineUnit(label: string) {
+  if (/\beps\b|earnings per share|vnd\s*\/\s*share/i.test(label)) return "VND/share";
+  if (/number of (?:outstanding |ordinary |common )?shares|weighted (?:average|mean).*shares/i.test(label))
+    return "shares";
+  if (/\(%\)|\bpercent(?:age)?\b/i.test(label)) return "%";
+  if (/\bratio\b|\bmargin\b|dividend yield/i.test(label)) return null;
+  return "VND";
+}
+
+function periodEnd(row: Row, annual: boolean) {
+  if (annual) return row.lengthReport === 5 ? `${row.yearReport}-12-31` : undefined;
+  const suffix = ["03-31", "06-30", "09-30", "12-31"][row.lengthReport - 1];
+  if (!suffix) return undefined;
+  return `${row.yearReport}-${suffix}`;
+}
+
+function periods(snapshot: Snapshot, kind: StatementKind, annual: boolean) {
+  const section = snapshot.statements[kind];
+  const sourceUrl = statementUrl(snapshot, kind);
+  const ticker = snapshot.ticker.slice(0, -3);
+  const byEnd = new Map<string, { row: Row; date: string }>();
+  for (const row of annual ? section.years : section.quarters) {
+    const date = row.publicDate.slice(0, 10);
+    const end = periodEnd(row, annual);
+    if (
+      !(row.ticker === ticker || row.ticker === snapshot.ticker) ||
+      !end ||
+      !isCalendarDate(date) ||
+      date < end ||
+      date > snapshot.analysis_date
+    )
+      continue;
+    const prior = byEnd.get(end);
+    if (!prior || prior.date < date) byEnd.set(end, { row, date });
+    else if (prior.date === date && Object.keys(section.fields).some((key) => prior.row[key] !== row[key]))
+      fail("unavailable", `Vietcap has conflicting ${ticker} records for ${end} published on ${date}.`);
+  }
+  return [...byEnd.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([end, { row, date }]) => ({
+      period_end: end,
+      publication: {
+        date,
+        ...(sourceUrl ? { source_url: sourceUrl } : {}),
+        basis:
+          kind === "cash" && !annual
+            ? "Cash flow as reported; cumulative versus discrete quarter has not been established."
+            : "Provider statement as retained on the analysis date; later restatements are not tracked here.",
+      },
+      lines: Object.entries(section.fields).map(([key, label]) => ({
+        line: label,
+        value: typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null,
+        unit: lineUnit(label),
+        ...(annual && kind !== "balance" ? { period_start: `${row.yearReport}-01-01` } : {}),
+      })),
+    }));
+}
+
+export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof: string } {
+  const parsed = SNAPSHOT.safeParse(input);
+  if (!parsed.success) throw new Error("Invalid Vietnamese price/statement snapshot.");
+  const snapshot = parsed.data;
+  const asof = snapshot.analysis_date;
+  for (const bars of [snapshot.prices, snapshot.benchmark]) {
+    let prior = "";
+    for (const row of bars) {
+      if (row.date > asof || row.date <= prior)
+        throw new Error("Vietnamese bars must be unique, ordered and on or before the analysis date.");
+      prior = row.date;
+    }
+  }
+  const security: Instrument = {
+    key: snapshot.ticker,
+    name: snapshot.company_name,
+    venue: snapshot.exchange,
+    currency: snapshot.currency,
+    classification: { instrument_type: "stock" },
+  };
+  const index: Instrument = {
+    key: "VNINDEX.VN",
+    name: "VN-Index",
+    venue: "HOSE",
+    classification: { instrument_type: "index" },
+  };
+  const basis = snapshot.price_basis.description ?? "Vietcap daily bars as retained by the desktop.";
+
+  function instrumentFor(symbol: string): { instrument: Instrument; bars: Bars; price_basis: string } {
+    const { kind, id } = parseInstrument(symbol);
+    if (kind !== "security") fail("unsupported", `Vietnam archive cannot answer ${symbol}.`);
+    if (id === snapshot.ticker || id === `${snapshot.exchange}:${snapshot.ticker.slice(0, -3)}`)
+      return { instrument: security, bars: snapshot.prices, price_basis: basis };
+    if (id === "VNINDEX.VN" && snapshot.benchmark.length)
+      return {
+        instrument: index,
+        bars: snapshot.benchmark,
+        price_basis: "Vietcap VN-Index daily index points.",
+      };
+    if (/\.VN$|^(?:HOSE|HNX|UPCOM):/.test(id))
+      fail("no_data", `No Vietnamese archive for ${symbol} on ${asof}.`);
+    return fail("unsupported", `Use the explicit Vietnam symbol ${snapshot.ticker} or VNINDEX.VN.`);
+  }
+
+  function daily(symbol: string, { from, to }: { from: string; to: string }): DailyBars {
+    const observed = instrumentFor(symbol);
+    if (!isCalendarDate(from) || !isCalendarDate(to) || from > to)
+      fail("invalid", "The daily price window must have ordered calendar dates.");
+    const rows = observed.bars.filter((row) => from <= row.date && row.date <= to);
+    const [first] = observed.bars;
+    const [start] = rows;
+    const last = rows.at(-1);
+    if (!first || !start || !last)
+      fail("no_data", `No retained completed sessions for ${symbol} in that window.`);
+    return {
+      instrument: observed.instrument,
+      price_basis: observed.price_basis,
+      bars: rows.map((row) => ({ ...row, revision: "final" })),
+      coverage: {
+        from: start.date,
+        through: last.date,
+        complete: null,
+        history_from: first.date,
+        missing_sessions: 0,
+        ...(to > asof ? { complete_reason: `Archive ends on analysis date ${asof}.` } : {}),
+      },
+      earlier_end: start.date > first.date ? addDays(start.date, -1) : null,
+    };
+  }
+
+  function quote(symbol: string): Quote {
+    const observed = instrumentFor(symbol);
+    const close = observed.bars.at(-1);
+    if (!close) fail("no_data", `No retained completed sessions for ${symbol}.`);
+    return {
+      instrument: observed.instrument,
+      quote_kind: "archived daily close",
+      price: close.close,
+      price_basis: observed.price_basis,
+      session_date: close.date,
+      day: { open: close.open, low: close.low, high: close.high, volume: close.volume },
+    };
+  }
+
+  const provider: DataProvider = {
+    name: SOURCE,
+    capabilities: {
+      quotes: {
+        quote: async (symbol) => quote(symbol),
+        async many(symbols) {
+          const answer: QuoteBatch = { quotes: [], errors: [] };
+          for (const instrument of symbols) {
+            try {
+              answer.quotes.push({ instrument, quote: quote(instrument) });
+            } catch (error) {
+              if (!(error instanceof DataError)) throw error;
+              answer.errors.push({ instrument, kind: error.kind, message: error.message });
+            }
+          }
+          return answer;
+        },
+      },
+      priceHistory: {
+        daily: async (symbol, window) => daily(symbol, window),
+        dailyPair: async (symbols, window) => [daily(symbols[0], window), daily(symbols[1], window)],
+      },
+      profiles: {
+        async profile(symbol) {
+          if (instrumentFor(symbol).instrument !== security)
+            fail("no_data", "An index has no issuer profile.");
+          const close = quote(symbol).session_date;
+          if (!close) fail("no_data", "The issuer has no completed session in this archive.");
+          const company = snapshot.company_profile;
+          const verifiedCompany =
+            company?.ticker === snapshot.ticker &&
+            company.status === "available" &&
+            company.observed_at.slice(0, 10) === asof;
+          const observed = {
+            market_cap: ["market_cap_at_canonical_close", "VND"],
+            pe_ratio: ["pe_ttm", "ratio"],
+            price_to_book: ["pb", "ratio"],
+            dividend_yield: ["cash_dividend_yield_365d", "fraction"],
+          } as const;
+          const facts = Object.fromEntries(
+            Object.entries(observed).flatMap(([field, [metric, unit]]) => {
+              const entry = snapshot.metrics[metric];
+              return entry?.status === "available" &&
+                entry.asof === close &&
+                entry.unit === unit &&
+                typeof entry.value === "number" &&
+                Number.isFinite(entry.value)
+                ? [[field, entry.value]]
+                : [];
+            }),
+          );
+          return {
+            instrument: security,
+            financial_currency: "VND",
+            country: "Vietnam",
+            dataset_status: { refreshed_at: asof },
+            ...(verifiedCompany && company.sector ? { sector: company.sector } : {}),
+            ...(verifiedCompany
+              ? { description: company.description_en || company.description_vi || null }
+              : {}),
+            ...(facts.market_cap !== undefined
+              ? {
+                  market_cap_price_date: close,
+                  market_cap_basis: "Canonical closing quote and reconciled share basis.",
+                }
+              : {}),
+            ...facts,
+          };
+        },
+      },
+      statements: {
+        async statement(symbol, query): Promise<Statement> {
+          if (instrumentFor(symbol).instrument !== security)
+            fail("no_data", "An index has no issuer statements.");
+          const records = periods(snapshot, KINDS[query.statement], query.periodType === "annual");
+          const end = query.after;
+          if (end && !records.some((row) => row.period_end === end))
+            fail("invalid", "Use a saved statement cursor.");
+          const pending = end ? records.filter((row) => row.period_end < end) : records;
+          if (!pending.length)
+            fail("no_data", `No eligible ${query.statement} records in the Vietnam archive.`);
+          const page = pending.slice(0, query.limit);
+          return {
+            instrument: security,
+            periods: page,
+            succession: { registrants: [], stopsAt: [] },
+            next_cursor: pending.length > page.length ? (page.at(-1)?.period_end ?? null) : null,
+          };
+        },
+      },
+    },
+  };
+  return { provider, asof };
+}

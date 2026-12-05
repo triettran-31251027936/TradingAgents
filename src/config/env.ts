@@ -21,6 +21,7 @@ export const ENV = {
   sync: envName("SYNC"),
   /** Set to anything: no check for a newer release. */
   noUpdateCheck: envName("NO_UPDATE_CHECK"),
+  vietnamSnapshot: envName("VN_SNAPSHOT"),
 } as const;
 
 /** Where each hosted provider's key is looked for in the environment, in order: the first set is used. */
