@@ -20,7 +20,7 @@ class State(TypedDict):
     final_trade_decision: str
 
 
-def graph(tmp_path, monkeypatch, control, fingerprint, model="model-a", paper_book=None):
+def graph(tmp_path, monkeypatch, control, fingerprint, model="model-a", paper_book=None, retained=None):
     g = object.__new__(TradingAgentsGraph)
     g.config = {
         "checkpoint_enabled": True,
@@ -77,7 +77,7 @@ def graph(tmp_path, monkeypatch, control, fingerprint, model="model-a", paper_bo
 
         monkeypatch.setattr(desktop.practice, "PracticeStore", Store)
         g.config["desktop_vietnam"]["paper_enabled"] = True
-    _, _, g.prepared_portfolio, _ = integration.prepare(
+    g.prepared_quant, g.prepared_runtime, g.prepared_portfolio, _ = integration.prepare(
         g,
         "VCB.VN",
         "2026-10-30",
@@ -86,6 +86,7 @@ def graph(tmp_path, monkeypatch, control, fingerprint, model="model-a", paper_bo
         [],
         lambda *a: None,
         allow_paper=paper_book is not None,
+        retained_evidence=retained,
     )
     return g
 
@@ -170,9 +171,14 @@ def test_new_pending_order_invalidates_resume_even_with_same_portfolio(tmp_path,
         {"id": "pending-fixture", "status": "PENDING_APPROVAL", "approved_at": None}
     ]
     control["fail"] = False
-    fresh = graph(tmp_path, monkeypatch, control, "snapshot-a", paper_book=changed)
+    retained = {
+        "quant": first.prepared_quant, "portfolio_risk": first.prepared_runtime.portfolio_risk,
+        "paper_fingerprint": first.config["desktop_paper_context_fingerprint"],
+    }
+    fresh = graph(tmp_path, monkeypatch, control, "snapshot-b", paper_book=changed, retained=retained)
     assert fresh.prepared_portfolio.fingerprint() == first.prepared_portfolio.fingerprint()
     assert fresh._run_signature("stock", fresh.prepared_portfolio) != signature
+    assert fresh.prepared_quant["fingerprint"] == "snapshot-b"
     run(fresh)
     assert control["analyst"] == 2
     assert book["fingerprint"] == changed["fingerprint"]
@@ -186,7 +192,11 @@ def test_identical_paper_book_resumes_without_repeating_analysis(tmp_path, monke
     with pytest.raises(RuntimeError, match="Controlled PM"):
         run(first)
     control["fail"] = False
-    resumed = graph(tmp_path, monkeypatch, control, "snapshot-a", paper_book=deepcopy(book))
+    retained = {
+        "quant": first.prepared_quant, "portfolio_risk": first.prepared_runtime.portfolio_risk,
+        "paper_fingerprint": first.config["desktop_paper_context_fingerprint"],
+    }
+    resumed = graph(tmp_path, monkeypatch, control, "snapshot-b", paper_book=deepcopy(book), retained=retained)
     assert (
         resumed.config["desktop_paper_context_fingerprint"]
         == first.config["desktop_paper_context_fingerprint"]

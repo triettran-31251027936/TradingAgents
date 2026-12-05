@@ -1,6 +1,7 @@
 """Keep native finished checkpoints until desktop evidence exports succeed."""
 
 import copy
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
@@ -63,6 +64,8 @@ def fixture_graph(monkeypatch, control):
 
             def manager(state):
                 control["manager"] += 1
+                if control.get("interrupt_manager"):
+                    raise RuntimeError("Synthetic Portfolio Manager interruption")
                 runtime = control["runtimes"][-1]
                 value = (
                     ExecutablePortfolioDecision(**control["decision"])
@@ -295,6 +298,63 @@ def paper_evidence(today):
         "basis": [],
         "sources": [],
     }
+
+
+@pytest.mark.parametrize("corrupted", [False, True])
+def test_interrupted_bid_run_keeps_exact_dated_input_and_paid_attempt(tmp_path, monkeypatch, corrupted):
+    day = "2026-12-04"
+    control = {"market": 0, "manager": 0, "record": 0, "runtimes": [], "interrupt_manager": True}
+    graph = fixture_graph(monkeypatch, control)
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg.update(
+        checkpoint_enabled=True,
+        data_cache_dir=str(tmp_path / "cache"),
+        results_dir=str(tmp_path / "reports"),
+        memory_log_path=str(tmp_path / "memory.md"),
+        desktop_usage={"enabled": True, "cache_enabled": False},
+        desktop_budget={"enabled": True, "deepseek_max_requests": 1},
+        desktop_vietnam={"enabled": True, "paper_enabled": False},
+    )
+    original = paper_evidence(day)
+    original.update(ticker="BID.VN", company_name="Synthetic BID")
+    original["metrics"]["pb"] = {**original["metrics"]["close"], "value": 1.17}
+    original["fingerprint"] = integration.vietnam.digest({
+        key: value for key, value in original.items() if key not in {"fingerprint", "sources"}
+    })
+    later = copy.deepcopy(original)
+    later["metrics"]["pb"]["value"] = None
+    later["fingerprint"] = "later-provider-snapshot"
+    collected = []
+
+    def collect(*args, **kwargs):
+        collected.append(args[0])
+        return copy.deepcopy(original if len(collected) == 1 else later)
+
+    monkeypatch.setattr(integration.vietnam, "load", collect)
+    monkeypatch.setattr(trading_graph, "TradingAgentsGraph", graph)
+    monkeypatch.setattr(bridge, "emit", lambda *args: None)
+    payload = {"ticker": "BID.VN", "date": day, "analysts": ["market"]}
+    with pytest.raises(RuntimeError, match="Synthetic Portfolio Manager interruption"):
+        bridge.analyze(payload, cfg)
+    checkpoint, = (Path(cfg["data_cache_dir"]) / "desktop-evidence-checkpoints").glob("*.json")
+    assert checkpoint.stat().st_mode & 0o777 == 0o600
+    before = json.loads(checkpoint.read_text())
+    assert before["evidence"]["quant"] == original
+
+    control["interrupt_manager"] = False
+    if corrupted:
+        before["evidence"]["quant"]["metrics"]["pb"]["value"] = 99
+        checkpoint.write_text(json.dumps(before))
+        with pytest.raises(ValueError, match="Không xác minh được bộ dữ liệu"):
+            bridge.analyze(payload, cfg)
+        assert control["manager"] == 1 and checkpoint.exists()
+    else:
+        result = bridge.analyze(payload, cfg)
+        assert result["quantitative"]["metrics"]["pb"]["value"] == 1.17
+        assert control["manager"] == 2 and control["record"] == 1
+        assert control["runtimes"][-1].paid_budget.calls == 1
+        assert not checkpoint.exists()
+    assert collected == ["BID.VN"] and control["market"] == 1
 
 
 def test_paper_export_failure_resumes_same_graph_without_duplicate_proposal(tmp_path, monkeypatch):

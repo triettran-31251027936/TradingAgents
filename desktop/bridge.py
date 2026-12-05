@@ -451,6 +451,7 @@ def analyze(payload, cfg):
 
 
 def _analyze(request, cfg, publication_key):
+    from desktop.evidence_checkpoint import EvidenceCheckpoint
     from desktop.publication_recovery import eligible_store, finish, receipt, recover
     from tradingagents.graph.trading_graph import TradingAgentsGraph
 
@@ -475,11 +476,21 @@ def _analyze(request, cfg, publication_key):
         callbacks.append(usage)
     graph = TradingAgentsGraph(chosen, config=cfg, callbacks=callbacks)
     from desktop.integration import append_evidence, artifacts, prepare, report_publication
-    from desktop.vietnam import settlement_scope, vendor_scope
+    from desktop.vietnam import is_vietnam, settlement_scope, vendor_scope
 
-    quant, runtime, portfolio, paper = prepare(
-        graph, ticker, trade_date, portfolio, cfg, callbacks, emit, allow_paper=True
+    evidence_checkpoint = (
+        EvidenceCheckpoint(cfg["data_cache_dir"], publication_key)
+        if cfg.get("checkpoint_enabled") and cfg.get("desktop_vietnam", {}).get("enabled")
+        and is_vietnam(ticker) else None
     )
+    retained = evidence_checkpoint.load(ticker, trade_date) if evidence_checkpoint else None
+    quant, runtime, portfolio, paper = prepare(
+        graph, ticker, trade_date, portfolio, cfg, callbacks, emit, allow_paper=True,
+        retained_evidence=retained,
+    )
+    used_retained = retained is not None and quant is retained["quant"]
+    if used_retained and graph._run_signature(asset, portfolio) != retained["run_signature"]:
+        raise ValueError("Bộ dữ liệu đã lưu không khớp cấu hình của checkpoint. Chưa gọi lại model.")
     from tradingagents.agents.rating import run_rating
     from tradingagents.dataflows.config import run_config
 
@@ -495,9 +506,17 @@ def _analyze(request, cfg, publication_key):
         args = graph.propagator.get_graph_args(callbacks=callbacks)
         if tid:
             args["config"]["configurable"] = {"thread_id": tid}
+            resuming = getattr(graph, "_resuming", False)
+            if used_retained and not resuming:
+                raise ValueError("Checkpoint của bộ dữ liệu đã lưu không còn. Chưa gọi lại model.")
             if runtime:
-                runtime.bind_checkpoint(tid, usage, resuming=getattr(graph, "_resuming", False))
-            if getattr(graph, "_resuming", False):
+                runtime.bind_checkpoint(tid, usage, resuming=resuming)
+            if evidence_checkpoint and quant and not used_retained:
+                evidence_checkpoint.save(
+                    quant, runtime.portfolio_risk, graph.config.get("desktop_paper_context_fingerprint"),
+                    graph._run_signature(asset, portfolio),
+                )
+            if resuming:
                 state.update(graph.graph.get_state(args["config"]).values)
         graph_input = graph.checkpoint_input(initial)
         for _messages, chunk in graph.stream_run(graph_input, **args):
@@ -636,6 +655,8 @@ def _analyze(request, cfg, publication_key):
     graph.clear_checkpoint_on_success(ticker, trade_date, asset, portfolio)
     if runtime and runtime._checkpoint:
         runtime._checkpoint.clear()
+    if evidence_checkpoint:
+        evidence_checkpoint.clear()
     if publication_value is not None:
         finish(recovery_store, publication_key, publication_value, cfg)
     return result
@@ -823,9 +844,12 @@ def dispatch(action, payload):
             }
         return result
     if action == "clear_checkpoints":
+        from desktop.evidence_checkpoint import clear_all as clear_evidence_checkpoints
         from tradingagents.graph.checkpointer import clear_all_checkpoints
 
-        return {"cleared": clear_all_checkpoints(cfg["data_cache_dir"])}
+        cleared = clear_all_checkpoints(cfg["data_cache_dir"])
+        clear_evidence_checkpoints(cfg["data_cache_dir"])
+        return {"cleared": cleared}
     if action == "history":
         return history(cfg)
     if action == "report":

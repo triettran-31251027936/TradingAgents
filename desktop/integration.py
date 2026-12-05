@@ -31,41 +31,47 @@ def configure(cfg):
     return cfg
 
 
+def _collect_quantitative(ticker, asof, cfg, emit, report_library):
+    from desktop.bank_screen import load as load_bank_screen
+    from desktop.relative_valuation import attach as attach_peer_valuation
+
+    emit("progress", {"message": "Đang thu thập giá, VNINDEX và BCTC đã công bố từ nguồn Việt Nam…"})
+    quant = vietnam.load(
+        ticker,
+        asof,
+        cfg["data_cache_dir"],
+        news_article_limit=cfg.get("news_article_limit", 20),
+        global_news_article_limit=cfg.get("global_news_article_limit", 10),
+        global_news_lookback_days=cfg.get("global_news_lookback_days", 7),
+        report_dir=report_library if report_library is not None else cfg.get("results_dir"),
+    )
+    quant = attach_peer_valuation(quant, cfg["data_cache_dir"], load=vietnam.load)
+    screening = load_bank_screen(quant, cfg["data_cache_dir"])
+    if screening:
+        quant = {**quant, "bank_screen": screening}
+        quant["fingerprint"] = vietnam.digest({
+            key: value for key, value in quant.items() if key not in {"fingerprint", "sources"}
+        })
+    return quant
+
+
 def prepare(
-    graph, ticker, asof, portfolio, cfg, callbacks, emit, *, allow_paper=False, report_library=None
+    graph, ticker, asof, portfolio, cfg, callbacks, emit, *, allow_paper=False,
+    report_library=None, retained_evidence=None,
 ):
     quant = None
     store = None
     book = None
     portfolio_risk = None
-    # This key belongs to one prepared run, never to persistent user settings.
+    # These keys belong to one prepared run, never to persistent user settings.
     graph.config.pop("desktop_paper_context_fingerprint", None)
     graph.config.pop("desktop_portfolio_coverage_version", None)
     graph.config.pop("desktop_portfolio_risk_fingerprint", None)
     if cfg.get("desktop_vietnam", {}).get("enabled") and vietnam.is_vietnam(ticker):
-        emit(
-            "progress",
-            {"message": "Đang thu thập giá, VNINDEX và BCTC đã công bố từ nguồn Việt Nam…"},
+        quant = (
+            retained_evidence["quant"] if retained_evidence is not None
+            else _collect_quantitative(ticker, asof, cfg, emit, report_library)
         )
-        quant = vietnam.load(
-            ticker,
-            asof,
-            cfg["data_cache_dir"],
-            news_article_limit=cfg.get("news_article_limit", 20),
-            global_news_article_limit=cfg.get("global_news_article_limit", 10),
-            global_news_lookback_days=cfg.get("global_news_lookback_days", 7),
-            report_dir=report_library if report_library is not None else cfg.get("results_dir"),
-        )
-        from desktop.relative_valuation import attach as attach_peer_valuation
-        from desktop.bank_screen import load as load_bank_screen
-
-        quant = attach_peer_valuation(quant, cfg["data_cache_dir"], load=vietnam.load)
-        screening = load_bank_screen(quant, cfg["data_cache_dir"])
-        if screening:
-            quant = {**quant, "bank_screen": screening}
-            quant["fingerprint"] = vietnam.digest({
-                key: value for key, value in quant.items() if key not in {"fingerprint", "sources"}
-            })
         tool_vendors = graph.config.get("tool_vendors", {})
         global_news_vendor = tool_vendors.get(
             "get_global_news", graph.config.get("data_vendors", {}).get("news_data", "default")
@@ -76,7 +82,6 @@ def prepare(
             **tool_vendors,
             **dict.fromkeys(VN_METHODS, "vietnam"),
         }
-        graph.config["desktop_quant_fingerprint"] = quant["fingerprint"]
         graph.config["desktop_portfolio_coverage_version"] = vietnam.PORTFOLIO_COVERAGE_VERSION
         # Resolve once from the same verified instrument, without a Yahoo request.
         from tradingagents.agents.context import build_instrument_context
@@ -115,10 +120,30 @@ def prepare(
                     for t, p in book["positions"].items()
                 ],
             )
-        if portfolio is not None:
+        if retained_evidence is not None and (
+            retained_evidence["paper_fingerprint"] != graph.config.get("desktop_paper_context_fingerprint")
+        ):
+            # The live book (including its quote) defines the analysis context.
+            # Its changes still invalidate an older paper checkpoint.
+            retained_evidence = None
+            fresh = _collect_quantitative(ticker, asof, cfg, emit, report_library)
+            if book is not None and fresh["exchange"] != quant["exchange"]:
+                book.pop("odd_lot_quote", None)
+                if fresh["exchange"] == "HOSE":
+                    from desktop.odd_lot_quotes import observe
+
+                    book["odd_lot_quote"] = observe(ticker, asof, sample_seconds=2)
+                graph.config["desktop_paper_context_fingerprint"] = vietnam.digest(book)
+            quant = fresh
+        graph.config["desktop_quant_fingerprint"] = quant["fingerprint"]
+        if retained_evidence is not None:
+            portfolio_risk = retained_evidence["portfolio_risk"]
+            emit("progress", {"message": "Đang tiếp tục phân tích với bộ dữ liệu của lượt đã lưu…"})
+        elif portfolio is not None:
             from desktop.portfolio_risk import evidence as portfolio_risk_evidence
 
             portfolio_risk = portfolio_risk_evidence(quant, portfolio, cfg["data_cache_dir"], load=vietnam.load)
+        if portfolio is not None:
             graph.config["desktop_portfolio_risk_fingerprint"] = vietnam.digest(portfolio_risk)
         emit(
             "quantitative",

@@ -518,8 +518,13 @@ def test_clear_checkpoints_calls_original_utility_without_deleting_memory(deskto
     memory = Path(cfg['memory_log_path'])
     memory.parent.mkdir(parents=True, exist_ok=True)
     memory.write_text('keep this memory')
+    from desktop.evidence_checkpoint import EvidenceCheckpoint
+
+    pinned = EvidenceCheckpoint(cfg['data_cache_dir'], 'a' * 64)
+    pinned.save({'ticker': 'FPT.VN'}, None, None, 'fixture')
     result = bridge.dispatch('clear_checkpoints', {})
     assert result == {'cleared': 1}
+    assert not pinned.path.exists()
     assert memory.read_text() == 'keep this memory'
 
 

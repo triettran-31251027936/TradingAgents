@@ -172,6 +172,7 @@ def recover(store, key, cfg, ticker, day, graph_type):
         return None
     try:
         folder = verify(value, cfg, ticker, day)
+        from desktop.evidence_checkpoint import EvidenceCheckpoint
         from tradingagents.graph.checkpointer import clear_checkpoint
         from tradingagents.memory import TradingMemoryLog
 
@@ -184,6 +185,8 @@ def recover(store, key, cfg, ticker, day, graph_type):
         recorder.record_decision(ticker, day, value["state"])
         if value["checkpoint_enabled"]:
             clear_checkpoint(cfg["data_cache_dir"], ticker, day, value["run_signature"])
+            if vietnam.is_vietnam(ticker):
+                EvidenceCheckpoint(cfg["data_cache_dir"], key).clear()
         if value["runtime_metadata"]:
             (
                 Path(cfg["data_cache_dir"]) / "desktop-checkpoints" / value["runtime_metadata"]

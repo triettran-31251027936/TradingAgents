@@ -55,6 +55,12 @@ and missing values. Memory reflections on other tickers do not receive the
 current ticker's quantitative capsule. Backtest uses a fresh dated scope per
 cell while retaining upstream's grid, resume and scoring behavior.
 
+An interrupted desktop analysis keeps its original quantitative inputs and
+portfolio-risk calculation beside the native checkpoint. Resuming the same
+request uses that copy after checking its digest and matching graph signature.
+A change in the paper book, including the observed quote, invalidates the old
+paper context. Finishing the run or clearing checkpoints removes the copy.
+
 Coverage limits are visible: bounded domestic community RSS sample, no representative social
 feed, incomplete domestic rates/credit/FX coverage, no guaranteed full news articles, and
 no historical vintage of revised financial statements. Yahoo, Reddit,
