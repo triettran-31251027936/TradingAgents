@@ -474,7 +474,9 @@ def _analyze(request, cfg, publication_key):
         or cfg.get("desktop_budget", {}).get("enabled")
     ):
         callbacks.append(usage)
-    graph = TradingAgentsGraph(chosen, config=cfg, callbacks=callbacks)
+    # The upstream graph retains its config object. VN preparation adds
+    # run-specific values there, which must stay out of the request identity.
+    graph = TradingAgentsGraph(chosen, config=copy.deepcopy(cfg), callbacks=callbacks)
     from desktop.integration import append_evidence, artifacts, prepare, report_publication
     from desktop.vietnam import is_vietnam, settlement_scope, vendor_scope
 

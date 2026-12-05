@@ -31,7 +31,7 @@ def fixture_graph(monkeypatch, control):
         instances = []
 
         def __init__(self, selected_analysts=None, *, config, callbacks=(), **kwargs):
-            self.config = copy.deepcopy(config)
+            self.config = config
             self.selected_analysts = selected_analysts or ["market"]
             self.callbacks = list(callbacks)
             self._checkpointer_ctx = None
@@ -336,6 +336,8 @@ def test_interrupted_bid_run_keeps_exact_dated_input_and_paid_attempt(tmp_path, 
     payload = {"ticker": "BID.VN", "date": day, "analysts": ["market"]}
     with pytest.raises(RuntimeError, match="Synthetic Portfolio Manager interruption"):
         bridge.analyze(payload, cfg)
+    assert "desktop_quant_fingerprint" not in cfg and "tool_vendors" in cfg
+    assert cfg["tool_vendors"].get("get_stock_data") != "vietnam"
     checkpoint, = (Path(cfg["data_cache_dir"]) / "desktop-evidence-checkpoints").glob("*.json")
     assert checkpoint.stat().st_mode & 0o777 == 0o600
     before = json.loads(checkpoint.read_text())
