@@ -15,14 +15,12 @@ claim that proprietary AgentsRoom TypeScript sources were published.
 ## Models and accounts
 
 - Codex CLI (`codex_cli`) uses its own existing sign-in.
-- Antigravity (`agy_cli`) uses the `agy` terminal command and its own sign-in.
-  It remains experimental on the inspected local version.
 - DeepSeek uses the original `deepseek` provider. Enter the key in Settings;
   it is stored only in the private `.env` file with mode 0600, never returned
   to the renderer or included in Git, reports or model-routing configuration.
 - Subscription (`chatgpt`) uses the original TradingAgents Plus/Pro OAuth flow,
   including loopback, pasted callback, available models and revocation. It is
-  a separate option from the two CLI adapters and uses the plan's limits.
+  a separate option from Codex CLI and uses the plan's limits.
 
 Keep the original quick/deep configuration, or assign provider/model per role.
 The role router selects from actual LangGraph metadata rather than guessing

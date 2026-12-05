@@ -21,14 +21,12 @@ and `outputs/`. Never commit credentials or personal reports.
 
 ## Models
 
-The latest user-selected profile balances the two primary providers:
-**6 Codex roles, 6 DeepSeek roles, 1 Antigravity role**.
+The balanced desktop profile assigns **7 roles to Codex and 6 roles to DeepSeek**.
 
 | Roles | Backend | Requested model |
 |---|---|---|
-| Fundamentals, Research Manager, Trader, Aggressive Risk, Conservative Risk, Portfolio Manager | Codex CLI | gpt-6.1-sol; high effort for PM, medium/low for other roles |
+| Sentiment, Fundamentals, Research Manager, Trader, Aggressive Risk, Conservative Risk, Portfolio Manager | Codex CLI | gpt-6.1-sol; high effort for PM, medium/low for other roles |
 | Market, News, Bull, Bear, Neutral Risk, Memory reflection | DeepSeek API | deepseek-flash (V4.1 Flash alias), low effort; max output4096 for analysis,2048 for Memory; no SDK retry |
-| Sentiment with context readback | agy CLI | gemini-3.8-flash-high |
 
 
 CLI processes use their own existing sign-ins. Financial tools are requested
@@ -225,10 +223,10 @@ staged runtime.
 ## Current balanced profile
 
 The user requested equal Codex/DeepSeek allocation after the earlier 11/1 split.
-The installed runtime, example profile and UI presets now use 6 Codex /6 DeepSeek
-/1 Antigravity. A lightweight shared preset in desktop/profiles.py is exposed
-through bridge metadata, preventing the UI from restoring the retired one-Bear
-allocation. Saving role assignments also saves the visible request/token limits.
+The example profile and UI presets use 7 Codex / 6 DeepSeek. The desktop bridge
+migrates saved Antigravity assignments to Codex CLI. The preset comes from
+`desktop/profiles.py`. Saving role assignments also saves the visible request
+and token limits.
 
 The paid request cap is18 per analysis, max output4096 tokens/request (Memory2048), with SDK
 retries disabled. This accommodates two analysts' tool loops, two research
@@ -239,9 +237,9 @@ latency or financial cost. No dollar balance is inferred.
 
 The same model distribution is enabled for backtest; the request cap is per
 cell, so a grid can spend more in total. Users can uncheck paid backtesting or
-choose the Codex+Antigravity preset. The latest swap is based on the real run
-below. Later installed mixed-provider acceptance is recorded separately; graph
-completion alone does not prove that every report or source is complete.
+choose the Codex CLI preset. Later installed mixed-provider acceptance is
+recorded separately; graph completion alone does not prove that every report
+or source is complete.
 Prior real-run reports
 retain their original requested-model metadata and are not relabelled.
 
@@ -495,7 +493,7 @@ Both cases keep a Buy rating: execution Buy creates only PROPOSED in an isolated
 3M practice SQLite account with approved_at null; execution Hold creates no order.
 This proves rating alone does not execute. Twelve model-facing roles receive the
 same quantitative fingerprint; the Antigravity source readback is validated.
-The configuration preserves 6 Codex / 6 DeepSeek / 1 Antigravity. Models and market
+This compatibility fixture uses the former 6 Codex / 6 DeepSeek / 1 Antigravity profile. Models and market
 inputs are deterministic fixtures; no CLI process, paid inference, real data quality,
 semantic reasoning or native human approval is certified by this test. Full source
 provider/CLI/live-model acceptance remains a separate completion requirement.
