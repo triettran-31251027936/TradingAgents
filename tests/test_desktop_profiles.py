@@ -26,13 +26,12 @@ def balanced_config():
     return cfg
 
 
-def test_balanced_three_providers_cover_every_original_role_once():
+def test_balanced_providers_cover_every_original_role_once():
     routes = balanced_routes()
     assert set(routes) == set(ROLE_NAMES)
     assert Counter(r["provider"] for r in routes.values()) == {
-        "codex_cli": 6,
+        "codex_cli": 7,
         "deepseek": 6,
-        "agy_cli": 1,
     }
     assert {
         role for role, s in routes.items() if s["provider"] == "deepseek"
@@ -42,9 +41,9 @@ def test_balanced_three_providers_cover_every_original_role_once():
         "model": "gpt-6.1-sol",
         "effort": "high",
     }
-    assert routes["Sentiment Analyst"]["model"] == "gemini-3.8-flash-high"
+    assert routes["Sentiment Analyst"]["provider"] == "codex_cli"
     # The live acceptance measured three API turns per analyst, versus one
-    # per risk role. Split tool-heavy analysts too, while retaining 6/6 roles.
+    # per risk role. Split tool-heavy analysts across both providers.
     assert routes["Fundamentals Analyst"]["provider"] == "codex_cli"
     assert routes["Neutral Analyst"]["provider"] == "deepseek"
     assert all(
@@ -83,11 +82,6 @@ def test_every_paid_role_is_capped_without_sdk_retry():
             assert kwargs["llm_max_retries"] == 0
 
 
-def test_two_provider_preset_explicitly_accounts_for_odd_role_count():
-    routes = balanced_routes(False)
-    assert Counter(s["provider"] for s in routes.values()) == {"codex_cli": 7, "deepseek": 6}
-
-
 def test_meta_exposes_same_balanced_preset_to_ui(monkeypatch, tmp_path):
     from desktop import bridge
 
@@ -95,10 +89,34 @@ def test_meta_exposes_same_balanced_preset_to_ui(monkeypatch, tmp_path):
     cfg["results_dir"] = str(tmp_path / "reports")
     monkeypatch.setattr(bridge, "config", lambda: cfg)
     meta = bridge.dispatch("meta", {})
-    preset = meta["routing_presets"]["balanced_three"]
+    assert set(meta["routing_presets"]) == {"balanced_two"}
+    assert "agy_cli" not in meta["providers"] and "agy_cli" not in meta["models"]
+    preset = meta["routing_presets"]["balanced_two"]
     assert preset["routes"] == balanced_routes()
     assert preset["budget"] == BALANCED_BUDGET
-    assert meta["routing_presets"]["balanced_two"]["routes"] == balanced_routes(False)
+
+
+def test_desktop_migrates_retired_provider_without_increasing_api_allocation(monkeypatch, tmp_path):
+    from desktop import bridge
+
+    path = tmp_path / "desktop.json"
+    monkeypatch.setattr(bridge, "CONFIG_FILE", path)
+    original = {
+        "llm_provider": "agy", "quick_think_provider": "antigravity",
+        "deep_think_provider": "codex_cli", "deep_think_llm": "gpt-6-luna",
+        "desktop_role_models": balanced_routes(include_antigravity=True),
+    }
+    path.write_text(json.dumps(original))
+    config = bridge.config()
+    assert config["llm_provider"] == config["quick_think_provider"] == "codex_cli"
+    assert config["quick_think_llm"] == "gpt-6-luna"
+    assert config["deep_think_llm"] == original["deep_think_llm"]
+    assert config["desktop_role_models"] == balanced_routes()
+    assert json.loads(path.read_text()) == original
+    bridge.save_config(original)
+    assert json.loads(path.read_text())["desktop_role_models"] == balanced_routes()
+    with pytest.raises(ValueError, match="nhà cung cấp"):
+        bridge.dispatch("test_provider", {"provider": "agy_cli"})
 
 
 def test_example_profile_reproduces_equal_allocation():

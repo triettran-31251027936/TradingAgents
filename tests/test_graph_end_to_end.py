@@ -570,7 +570,7 @@ def test_desktop_vietnam_full_graph_reaches_typed_pending_proposal(
         model,
         desktop_vietnam=cfg["desktop_vietnam"],
         benchmark_map=cfg["benchmark_map"],
-        desktop_role_models=balanced_routes(),
+        desktop_role_models=balanced_routes(include_antigravity=True),
         checkpoint_enabled=True,
     )
     monkeypatch.setattr(

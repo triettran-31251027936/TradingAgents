@@ -1,9 +1,31 @@
 """A completed graph with a token-truncated argument cannot propose a trade."""
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from desktop.integration import artifacts
 from desktop.runtime_models import Runtime, TokenUsage
+
+
+@pytest.mark.parametrize("last_error", ["TimeoutError", "ValidationError"])
+def test_unstructured_portfolio_fallback_is_an_incomplete_decision(tmp_path, last_error):
+    quant = {
+        "ticker": "BID.VN", "analysis_date": "2026-12-03", "prices": [{"date": "2026-12-03"}],
+        "metrics": {}, "missing": [], "warnings": [], "basis": [], "sources": [],
+    }
+    runtime = Runtime({"data_cache_dir": str(tmp_path)})
+    usage = TokenUsage()
+    usage.items.extend([
+        {"role": "Portfolio Manager", "structured_output": True, "error_type": "TimeoutError", "tokens": None},
+        {"role": "Portfolio Manager", "structured_output": True, "error_type": last_error, "tokens": None},
+        {"role": "Portfolio Manager", "structured_output": False, "tokens": None},
+    ])
+    result = artifacts(tmp_path, quant, runtime, usage, None, "public-fixture")
+    assert "decision" not in result
+    assert result["paper_proposal"]["status"] == "BLOCKED"
+    assert ("hết thời gian" in result["paper_proposal"]["reason"]) == (last_error == "TimeoutError")
+    assert result["report_quality"]["required_outputs_complete"] is False
+    assert result["report_quality"]["execution_blocking_roles"] == ["Portfolio Manager"]
 
 
 def test_truncated_required_role_blocks_proposal_without_touching_store(tmp_path):

@@ -197,6 +197,18 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
         }
     if runtime:
         incomplete = dict(runtime.incomplete_roles)
+        result["usage"] = {**usage.summary(), "roles": runtime.stats}
+        if quant and not runtime.decision:
+            structured_attempts = [
+                item for item in result["usage"]["items"]
+                if item.get("role") == "Portfolio Manager"
+                and item.get("structured_output") is True
+            ]
+            incomplete["Portfolio Manager"] = (
+                "structured_output_timeout"
+                if structured_attempts and structured_attempts[-1].get("error_type") == "TimeoutError"
+                else "missing_execution_decision"
+            )
         blocking = sorted(role for role in incomplete if role != "Memory Log")
         result["report_quality"] = {
             "incomplete_roles": incomplete,
@@ -220,7 +232,6 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
                 folder / "provider_preflight.json", runtime.provider_preflight.receipt
             )
         vietnam.write_json(folder / "grounding.json", runtime.grounding)
-        result["usage"] = {**usage.summary(), "roles": runtime.stats}
         vietnam.write_json(folder / "usage.json", result["usage"])
         if runtime.decision:
             result["decision"] = runtime.decision
@@ -259,17 +270,12 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
                     "reason": "Không dùng tài khoản tiền ảo cho lượt này; chỉ lưu decision.",
                 }
         elif quant:
-            timed_out = any(
-                item.get("role") == "Portfolio Manager" and item.get("structured_output") is True
-                and item.get("error_type") == "TimeoutError"
-                for item in result["usage"]["items"]
-            )
             result["paper_proposal"] = {
                 "status": "BLOCKED",
                 "reason": (
                     "Portfolio Manager hết thời gian khi tạo quyết định có cấu trúc. Báo cáo có thể có nhận định "
                     "bằng văn bản, nhưng không có lệnh tiền ảo để duyệt."
-                    if timed_out else
+                    if incomplete["Portfolio Manager"] == "structured_output_timeout" else
                     "Portfolio Manager chưa trả về decision có schema thực thi hợp lệ; không suy lệnh từ văn bản."
                 ),
             }
@@ -900,10 +906,11 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
     quality = result.get("report_quality") or {}
     if quality.get("execution_blocking_roles"):
         text += (
-            "\n### Báo cáo chưa đầy đủ — chặn đề xuất giao dịch\n\nCác vai trò bị giới hạn output: "
-            + ", ".join(quality["execution_blocking_roles"])
-            + ". Cần hoàn tất và đánh giá lại; graph kết thúc không có nghĩa mọi lập luận đã đầy đủ.\n"
+            "\n### Báo cáo chưa đủ điều kiện tạo đề xuất giao dịch\n\nVai trò cần hoàn tất: "
+            + ", ".join(quality["execution_blocking_roles"]) + ".\n"
         )
+    if proposal.get("status") == "BLOCKED" and proposal.get("reason"):
+        text += "\nLý do chặn đề xuất. " + cell(proposal["reason"]) + "\n"
     text += (
         "\nPaper status: "
         + str(proposal.get("status", "DISABLED"))

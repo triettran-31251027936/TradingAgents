@@ -41,6 +41,7 @@ MANAGED = {
 }
 CONFIG_FILE = ROOT / "config/desktop.json"
 WRITE_LOCK = threading.Lock()
+RETIRED_DESKTOP_PROVIDERS = {"agy_cli", "agy", "antigravity"}
 
 
 def emit(kind, payload):
@@ -83,6 +84,26 @@ def load_environment():
     DEFAULT_CONFIG = build_default_config()
 
 
+def _migrate_desktop_providers(value):
+    from desktop.profiles import codex_route
+
+    previous = value.get("llm_provider")
+    if str(previous).strip().lower() in RETIRED_DESKTOP_PROVIDERS:
+        value.update(llm_provider="codex_cli", backend_url=None)
+    for tier, model in (("quick", "gpt-6-luna"), ("deep", "gpt-6.1-sol")):
+        key = f"{tier}_think_provider"
+        if str(value.get(key) or previous).strip().lower() in RETIRED_DESKTOP_PROVIDERS:
+            value.update({key: "codex_cli", f"{tier}_think_llm": model, f"{tier}_think_backend_url": None})
+    routes = value.get("desktop_role_models") or {}
+    if routes:
+        value["desktop_role_models"] = {
+            role: codex_route(role)
+            if str(spec.get("provider")).strip().lower() in RETIRED_DESKTOP_PROVIDERS else spec
+            for role, spec in routes.items()
+        }
+    return value
+
+
 def config():
     value = copy.deepcopy(DEFAULT_CONFIG)
     if CONFIG_FILE.exists():
@@ -93,7 +114,7 @@ def config():
     value.update(MANAGED)
     if value.get("desktop_vietnam", {}).get("enabled"):
         value["benchmark_map"] = {**value.get("benchmark_map", {}), ".VN": "VNINDEX.VN"}
-    return value
+    return _migrate_desktop_providers(value)
 
 
 def save_config(value):
@@ -142,6 +163,8 @@ def save_config(value):
     candidate = {**DEFAULT_CONFIG, **value}
     from desktop.budget import validate_config
 
+    value = {key: item for key, item in _migrate_desktop_providers(candidate).items()
+             if key in value or item != DEFAULT_CONFIG.get(key)}
     validate_config(candidate)
     if 2 * candidate["max_tool_rounds"] + 2 >= candidate["max_recur_limit"]:
         raise ValueError("max_recur_limit phải lớn hơn 2 × max_tool_rounds + 2.")
@@ -724,7 +747,7 @@ def dispatch(action, payload):
         from tradingagents.llm_clients import create_llm_client
 
         provider = payload.get("provider")
-        if provider not in ("deepseek", "codex_cli", "agy_cli", "chatgpt"):
+        if provider not in ("deepseek", "codex_cli", "chatgpt"):
             raise ValueError("Chọn một nhà cung cấp đã hỗ trợ.")
         try:
             controls = {"max_retries": 0, "max_tokens": 256} if provider == "deepseek" else {}
@@ -769,19 +792,15 @@ def dispatch(action, payload):
             "config": cfg,
             "roles": ROLES,
             "routing_presets": {
-                "balanced_three": {
-                    "routes": balanced_routes(True, ROLES),
-                    "budget": BALANCED_BUDGET,
-                },
                 "balanced_two": {
-                    "routes": balanced_routes(False, ROLES),
+                    "routes": balanced_routes(role_names=ROLES),
                     "budget": BALANCED_BUDGET,
                 },
             },
-            "providers": sorted(set(MODEL_OPTIONS) | {"codex_cli", "agy_cli"}),
+            "providers": sorted((set(MODEL_OPTIONS) | {"codex_cli"}) - RETIRED_DESKTOP_PROVIDERS),
             "models": {
                 name: MODEL_OPTIONS.get(name, {})
-                for name in ("deepseek", "codex_cli", "agy_cli", "chatgpt")
+                for name in ("deepseek", "codex_cli", "chatgpt")
             },
             "today": date.today().isoformat(),
             "history": history(cfg),

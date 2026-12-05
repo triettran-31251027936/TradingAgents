@@ -16,7 +16,6 @@ paths are managed by the desktop. Optional save/HTML/show flags mirror the CLI.
 ## Authentication
 
 - `codex_cli`: the installed Codex CLI's sign-in, via the existing CLI adapter.
-- `agy_cli`: the installed agy CLI's sign-in; experimental on the checked version.
 - **ChatGPT Subscription / `chatgpt`**: the original TradingAgents Plus/Pro OAuth
   provider. Settings supports browser sign-in, loopback callback, pasted callback,
   model discovery and revocation. This is distinct from the CLI adapters.
@@ -67,11 +66,11 @@ StockTwits returned 404, FRED lacked its data key and Polymarket was unreachable
 
 ## Per-role providers and DeepSeek
 
-Settings contains dedicated Codex, Antigravity and DeepSeek cards, private key
-entry, connection test and a team/role assignment table. Inherit the original
-quick/deep tiers or assign each role its own provider/model. Presets cover two
-CLI providers, Codex+DeepSeek and all three. Model IDs come from the original
-catalog and remain editable. Actual API/CLI access must be valid for each role.
+Settings contains dedicated Codex, DeepSeek and ChatGPT Subscription cards,
+private key entry, connection testing and a team/role assignment table. Inherit
+the original quick/deep tiers or assign each role its own provider and model.
+The desktop migrates existing agy assignments to Codex CLI. Presets cover Codex
+CLI and the balanced Codex + DeepSeek profile. Model IDs remain editable.
 
 `model_routing.py` uses LangGraph metadata (including enclosing analyst
 namespaces) to choose a provider. Prompt text cannot switch a role. Tool binding
@@ -112,9 +111,8 @@ all13 report sections; its earlier provider exit was not replaced with fake outp
 
 ### Dedicated Trading Agents integration
 
-The final advisory council was removed at the user's request. Original graph
-roles can be distributed across Codex CLI, DeepSeek API and Antigravity/agy;
-there is no extra final council or synthesis phase. See DESKTOP-INTEGRATION.md
+The original graph ends with the Portfolio Manager. The desktop can distribute
+its roles across Codex CLI and DeepSeek API. See DESKTOP-INTEGRATION.md
 for the current role routing, canonical VN data, reports, execution schema and
 consent-gated 3M VND paper account. Older saved reports describe their original
 run settings and do not redefine the current account or next-run model routing.
@@ -128,7 +126,7 @@ Saving a key does not change vendor selection or imply coverage of Vietnamese
 tickers. FRED still requires the user's own key; no key has been provisioned by
 the integration. Alpha Vantage remains optional.
 
-The balanced profile retains6 Codex/6 DeepSeek/1 agy. DeepSeek analysis gets a
+The balanced profile assigns 7 roles to Codex and 6 roles to DeepSeek. DeepSeek analysis gets a
 4096-token output ceiling after real2048-token reports were truncated even with
 low effort; Memory is capped at2048. The18-request cap, zero SDK retries and
 incomplete-report execution gate remain. This increases permitted capacity,

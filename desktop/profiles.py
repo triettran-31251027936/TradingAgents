@@ -20,7 +20,19 @@ BALANCED_BUDGET = {
 }
 
 
-def balanced_routes(include_antigravity=True, role_names=None):
+def codex_route(role):
+    return {
+        "provider": "codex_cli",
+        "model": "gpt-6.1-sol",
+        "effort": "high"
+        if role == "Portfolio Manager"
+        else "medium"
+        if role in ("Research Manager", "Trader", "Conservative Analyst")
+        else "low",
+    }
+
+
+def balanced_routes(include_antigravity=False, role_names=None):
     if role_names is None:
         from desktop.model_routing import ROLE_NAMES
 
@@ -40,13 +52,5 @@ def balanced_routes(include_antigravity=True, role_names=None):
         elif role == "Sentiment Analyst" and include_antigravity:
             routes[role] = {"provider": "agy_cli", "model": "gemini-3.8-flash-high"}
         else:
-            routes[role] = {
-                "provider": "codex_cli",
-                "model": "gpt-6.1-sol",
-                "effort": "high"
-                if role == "Portfolio Manager"
-                else "medium"
-                if role in ("Research Manager", "Trader", "Conservative Analyst")
-                else "low",
-            }
+            routes[role] = codex_route(role)
     return routes

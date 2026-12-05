@@ -32,8 +32,9 @@
       "effort": "low"
     },
     "Sentiment Analyst": {
-      "provider": "agy_cli",
-      "model": "gemini-3.8-flash-high"
+      "provider": "codex_cli",
+      "model": "gpt-6.1-sol",
+      "effort": "low"
     },
     "News Analyst": {
       "provider": "deepseek",
