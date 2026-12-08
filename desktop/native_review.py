@@ -52,6 +52,7 @@ PUBLIC_FIELDS = (
     "share_registry",
     "news",
     "news_coverage",
+    "market_news",
     "domestic_macro",
 )
 MAX_EVENTS_BYTES = 16 * 1024 * 1024
@@ -162,10 +163,14 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
     ticker, day = quant["ticker"], quant["analysis_date"]
     question = (
         f"Research {ticker} from the Vietnamese snapshot dated {day}. Collect its quote, statements, "
-        "issuer disclosures, news and macro evidence using the available tools. If filings and corporate_actions "
+        "issuer disclosures, news and macro evidence using the available tools. For context, read news with "
+        "the issuer symbol and read the market sample separately with no symbol. Attribute market RSS excerpts "
+        "to their publisher and pass relevant evidence IDs to Macro. If filings and corporate_actions "
         "are provided, cite indexed issuer pages and verify material ex-dates against the latest quote before "
         "assessing technicals and risk. Distinguish record dates from ex-dates. Use the available "
         "Vietnam macro series by their IDs (for example, vn.cpi_yoy, vn.real_gdp_yoy and vn.iip_yoy). "
+        "For banks, use vn.credit_ytd, vn.credit_yoy and vn.new_deposit_rate if present. The deposit rate "
+        "measures new transactions and cannot stand in for the SBV policy rate. "
         "Delegate once each to equity, macro, quant and risk. Keep each brief short and pass only "
         "the relevant evidence IDs instead of copying entire tables. Ask for a concise report with "
         "citations, one main conclusion and material limitations. Wait for all four completed reports. "
