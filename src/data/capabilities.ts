@@ -288,7 +288,17 @@ type Article = {
   time_kind?: string | null;
   annotations?: { summary?: string | null; sentiment?: string | null; impact?: string | null } | null;
 };
-type ArticlePage = { articles: Article[]; next_cursor?: string | null };
+type ArticlePage = {
+  articles: Article[];
+  next_cursor?: string | null;
+  /** A retained excerpt feed, with the boundaries and limits of that archived sample. */
+  headline_sample?: {
+    from: string;
+    through: string;
+    retained: number;
+    provider_last_page_reached: boolean;
+  };
+};
 /** The filters articles can be asked for by, as the news source names them. */
 export const NEWS_TOPICS = [
   "earnings",

@@ -12,6 +12,15 @@ import { fileURLToPath } from "node:url";
 import { vietnamSnapshot } from "../dist/data/vietnam/provider.js";
 
 const date = "2026-12-04";
+const news = () => [
+  {
+    id: 1234,
+    published: "2026-12-03T11:23:00",
+    headline: "BID announces stock dividend",
+    summary: "Archive excerpt.",
+  },
+  { id: 1233, published: "2026-12-01T15:09:00", headline: "BID discloses branch update" },
+];
 const windowStart = "2025-12-04";
 const observed = `${date}T08:28:54.631888+07:00`;
 const registryUrl = "https://vsdc.vn/vi/s-detail/2015";
@@ -97,6 +106,15 @@ const snapshot = () => ({
   sources: [{ name: "income", url: "https://iq.vietcap.com.vn/statements/income" }],
   insider_dealings: insider(),
   share_registry: { ticker: "BID.VN", status: "available", source_url: registryUrl },
+  news: news(),
+  news_coverage: {
+    status: "available",
+    start_date: "2026-11-27",
+    end_date: date,
+    pages_received: 1,
+    items_retained: 2,
+    provider_last_page_reached: true,
+  },
   metrics: {
     pe_ttm: { value: 6.72, unit: "ratio", status: "available", asof: date },
     pb: { value: 1.18, unit: "ratio", status: "available", asof: date },
@@ -197,7 +215,30 @@ test("ownership publishes bounded notice coverage and withholds amended or incom
   assert.equal(future.notice_sample.governance_through, null);
 });
 
-test("original headless CLI returns BID price, BCTC and insider citations through its own tools", async () => {
+test("headline sample preserves time boundaries, coverage and provenance without offering full text", async () => {
+  const fixture = snapshot();
+  const feed = vietnamSnapshot(fixture).provider.capabilities.news;
+  const first = await feed.articles({ symbol: "BID.VN", limit: 1 });
+  assert.equal(first.articles[0].published_at, "2026-12-03");
+  assert.equal(first.headline_sample.from, "2026-11-27");
+  const next = await feed.articles({ symbol: "BID.VN", limit: 1, after: first.next_cursor });
+  assert.equal(next.articles[0].title, "BID discloses branch update");
+  await assert.rejects(
+    feed.articles({ symbol: "BID.VN", limit: 1, after: first.next_cursor, since: "2026-11-28" }),
+    { kind: "invalid" },
+  );
+  await assert.rejects(feed.articles({ symbol: "BID.VN", limit: 1, since: "2026-12-05" }), {
+    kind: "no_data",
+  });
+  await assert.rejects(feed.articles({ symbol: "BID.VN", limit: 1, sentiment: "bullish" }), {
+    kind: "unsupported",
+  });
+  assert.equal(feed.article, undefined);
+  fixture.news[0].published = "2026-12-05T00:00:00";
+  assert.equal(vietnamSnapshot(fixture).provider.capabilities.news, undefined);
+});
+
+test("original headless CLI returns BID price, BCTC, news and insider citations through its own tools", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-vietnam-smoke-"));
   const file = join(dir, "snapshot.json");
   const second = join(dir, "other-snapshot.json");
@@ -218,7 +259,7 @@ test("original headless CLI returns BID price, BCTC and insider citations throug
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching notice in the sample [e4].",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5].",
         }
       : {
           role: "assistant",
@@ -227,6 +268,7 @@ test("original headless CLI returns BID price, BCTC and insider citations throug
             call(1, "statements", { symbol: "BID.VN", statement: "income_statement", periods: 1 }),
             call(2, "profile", { symbol: "BID.VN" }),
             call(3, "ownership", { symbol: "BID.VN" }),
+            call(4, "news", { symbol: "BID.VN", since: "2026-11-27", until: date }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -274,6 +316,7 @@ test("original headless CLI returns BID price, BCTC and insider citations throug
       .map((line) => JSON.parse(line).event);
     const completed = events.find(({ type }) => type === "turn.completed");
     assert.deepEqual(completed.sources.map(({ tool }) => tool).sort(), [
+      "news",
       "ownership",
       "price_history",
       "profile",
@@ -288,6 +331,8 @@ test("original headless CLI returns BID price, BCTC and insider citations throug
     assert.match(context, /1\.18/);
     assert.match(context, /No matching transaction notice found in this sample/);
     assert.match(context, /latest verified issuer governance period .* ends on 2026-06-30/);
+    assert.match(context, /Retained issuer headline and excerpt sample/);
+    assert.match(context, /BID announces stock dividend/);
     const archives = join(dir, "vietnam-snapshots");
     const [scope] = await readdir(archives);
     const bySession = await readdir(join(archives, scope, "sessions"));

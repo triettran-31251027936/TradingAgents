@@ -9,6 +9,7 @@ import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement 
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
 import { bidNoticeSample } from "./insider.js";
+import { archivedNews } from "./news.js";
 
 const SOURCE = "Vietcap public data, Trading Agents Vietnam archive";
 const WINDOW = 32 * 1024 * 1024;
@@ -52,6 +53,8 @@ const SNAPSHOT = z.object({
   sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
   insider_dealings: z.unknown(),
   share_registry: z.unknown(),
+  news: z.unknown(),
+  news_coverage: z.unknown(),
   metrics: z
     .object({
       market_cap_at_canonical_close: METRIC.optional(),
@@ -258,6 +261,10 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     };
   }
 
+  const news = archivedNews(snapshot.news, snapshot.news_coverage, asof, (symbol) => {
+    if (instrumentFor(symbol).instrument !== security)
+      fail("no_data", "An index has no issuer headline sample.");
+  });
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
@@ -280,6 +287,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
         daily: async (symbol, window) => daily(symbol, window),
         dailyPair: async (symbols, window) => [daily(symbols[0], window), daily(symbols[1], window)],
       },
+      ...(news ? { news } : {}),
       profiles: {
         async profile(symbol) {
           if (instrumentFor(symbol).instrument !== security)

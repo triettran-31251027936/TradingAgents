@@ -54,6 +54,14 @@ const OUT = z.object({
   query: z.string().optional(),
   until: z.string().optional(),
   articles: z.array(ARTICLE),
+  headline_sample: z
+    .object({
+      from: z.string(),
+      through: z.string(),
+      retained: z.number().int().nonnegative(),
+      provider_last_page_reached: z.boolean(),
+    })
+    .optional(),
   next_cursor: z.string().nullable(),
 });
 
@@ -63,7 +71,8 @@ export function newsTool(news: News) {
     description:
       "News articles, newest first: the market's latest (no symbol or query), about one company (symbol), matching a " +
       "question (query), narrowed by topic, event type, tone or expected impact. Each has its id, publisher, time, " +
-      "link, a short summary, and its tone and impact; article reads one in full. Page with `after`.",
+      "link, a short summary, and its tone and impact when the source supplies them. A Vietnam headline " +
+      "sample gives archived headlines and excerpts only. Page with `after`.",
     kind: "data",
     parallelSafe: true,
     input: z.object({
@@ -130,10 +139,11 @@ export function newsTool(news: News) {
           ...(symbol ? { symbol } : {}),
           ...(query ? { query } : {}),
           ...(until ? { until } : {}),
+          ...(sourced.data.headline_sample ? { headline_sample: sourced.data.headline_sample } : {}),
           articles,
           next_cursor: cursor,
         },
-        provenance: provenanceOf(sourced, { subject: symbol }),
+        provenance: provenanceOf(sourced, { subject: symbol, as_of: sourced.data.headline_sample?.through }),
         summary: message("tool.articles", {
           count: articles.length,
           ...(symbol ? { symbol } : {}),
@@ -141,10 +151,19 @@ export function newsTool(news: News) {
         }),
       };
     },
-    render({ symbol, query, until, articles, next_cursor }, { id, room }) {
+    render({ symbol, query, until, articles, headline_sample: sample, next_cursor }, { id, room }) {
       const head = [
         `${articles.length} article${articles.length === 1 ? "" : "s"} on this page${symbol ? ` about ${symbol}` : ""}${query ? ` on "${query}"` : ""}${until ? ` up to ${until}` : ""}`,
       ];
+      if (sample) {
+        head.push(
+          `Retained issuer headline and excerpt sample: ${sample.from} to ${sample.through}; ${sample.retained} records in the archive. ` +
+            (sample.provider_last_page_reached
+              ? "The feed reached its last page."
+              : "The feed was sampled before reaching its last page."),
+          "Full text, article-level tone and market impact are unavailable in this source. Empty results leave other news unknown.",
+        );
+      }
       const rows = articles.map((article) => {
         const tone = [article.sentiment, article.impact && `${article.impact} impact`]
           .filter(Boolean)

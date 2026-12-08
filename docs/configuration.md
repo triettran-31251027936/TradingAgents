@@ -45,8 +45,9 @@ disabled for these turns. This mode currently serves quotes, daily history, issu
 verified closing-date valuation multiples, plus income, balance and cash-flow statements. The
 `ownership` tool also serves verified BID public-disclosure samples from BIDV, VSDC and CafeF.
 It reports the observation window and governance cutoff. An empty sample leaves activity outside
-those disclosures unknown. Other data capabilities, such as estimates and full news articles, are
-reported as unavailable.
+those disclosures unknown. The `news` tool serves the retained ticker-specific headlines and
+excerpts, with the feed window and pagination status. Full articles, publisher classifications, and
+estimates are reported as unavailable.
 
 | Environment variable                                                                              | Sets                                                                               |
 | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

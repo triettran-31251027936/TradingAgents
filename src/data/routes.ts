@@ -14,7 +14,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } 
   priceHistory: ["vietnam", "tauric", "yahoo"],
   statements: ["vietnam", "tauric"],
   filings: ["tauric"],
-  news: ["tauric"],
+  news: ["vietnam", "tauric"],
   profiles: ["vietnam", "tauric"],
   ownership: ["vietnam", "tauric"],
   corporateActions: ["tauric"],
