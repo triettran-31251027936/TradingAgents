@@ -1,7 +1,9 @@
 """CLI transport, tool loop and structured decisions, without paid inference."""
 
 import json
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -62,6 +64,49 @@ for event in events:
 def quote(symbol: str) -> str:
     """Get a stock quote."""
     return f"{symbol}: 100"
+
+
+def test_native_worker_keeps_tool_results_and_limits_each_step(cli_model, monkeypatch, tmp_path):
+    worker = Path(__file__).resolve().parents[1] / "desktop" / "native_codex.py"
+    monkeypatch.setenv("TRADINGAGENTS_CODEX_BIN", cli_model.executable)
+    request = {
+        "system": "Use only the supplied evidence.",
+        "messages": [{"role": "user", "text": "Check BID."}],
+        "tools": [{
+            "name": "quote", "description": "Get a stock quote.",
+            "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}},
+        }],
+    }
+
+    def call_worker():
+        result = subprocess.run(
+            [sys.executable, "-B", str(worker)],
+            input=json.dumps({"model": "gpt-fixture", "request": request}),
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        return json.loads(result.stdout)
+
+    monkeypatch.setenv("TEST_ANSWER", json.dumps({
+        "content": "", "tool_calls": [{"name": "quote", "arguments": json.dumps({"symbol": "BID"})}],
+    }))
+    first = call_worker()
+    call, = first["calls"]
+    assert call["name"] == "quote" and call["args"] == {"symbol": "BID"}
+    assert first["usage"] is None
+    request["messages"] += [
+        {"role": "assistant", "parts": [{"type": "tool-call", **call}]},
+        {"role": "tool", "results": [
+            {"callId": call["callId"], "name": "quote", "output": "quote not available", "isError": True},
+        ]},
+    ]
+    request["toolChoice"] = "none"
+    assert call_worker() == {"error": "provider"}
+    monkeypatch.setenv("TEST_ANSWER", '{"content":"No verified price","tool_calls":[]}')
+    assert call_worker()["text"] == "No verified price"
+    sent = (tmp_path / "prompt.txt").read_text()
+    history = json.loads(sent.split("\nCONVERSATION:\n", 1)[1])
+    assert history[-1]["tool_call_id"] == call["callId"] and history[-1]["status"] == "error"
+    assert "AVAILABLE_TRADINGAGENTS_TOOLS:\n[]\n" in sent
 
 
 @pytest.mark.parametrize("provider", ["codex_cli", "agy_cli"])

@@ -18,11 +18,12 @@ import sys
 import tempfile
 import threading
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.output_parsers import JsonOutputParser, PydanticOutputParser
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -152,6 +153,8 @@ class CLIChatModel(BaseChatModel):
                 entry["tool_call_id"] = message.tool_call_id
             if getattr(message, "name", None):
                 entry["name"] = message.name
+            if isinstance(message, ToolMessage) and message.status == "error":
+                entry["status"] = "error"
             history.append(entry)
         conversation = json.dumps(history, ensure_ascii=False)
         if self.provider == "agy_cli":
@@ -184,7 +187,7 @@ class CLIChatModel(BaseChatModel):
                 "Produce the requested structured report using the supplied evidence. "
                 if self.response_schema
                 else "To request TradingAgents tools, put their exact names in tool_calls, "
-                "with arguments encoded as a JSON object string. Python will execute "
+                "with arguments encoded as a JSON object string. TradingAgents will execute "
                 "them and return results next turn. Never invent tool results. "
                 "For a final report, set tool_calls to [] and write it in content. "
             )
@@ -266,13 +269,16 @@ class CLIChatModel(BaseChatModel):
                 try:
                     request = prompt if self.provider == "codex_cli" else None
                     stdout, stderr = process.communicate(request, timeout=self.timeout)
-                except subprocess.TimeoutExpired:
-                    if os.name == "posix":
-                        os.killpg(process.pid, signal.SIGKILL)
-                    else:
-                        process.kill()
-                    process.communicate()
-                    raise TimeoutError(f"{self.provider} exceeded {self.timeout}s") from None
+                except BaseException as exc:
+                    with suppress(ProcessLookupError):
+                        if os.name == "posix":
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
+                    if isinstance(exc, subprocess.TimeoutExpired):
+                        process.communicate()
+                        raise TimeoutError(f"{self.provider} exceeded {self.timeout}s") from None
+                    raise
                 if process.returncode:
                     # Classify known failures without echoing a provider's raw
                     # diagnostic: it may contain credentials or private content.
@@ -351,6 +357,12 @@ class CLIChatModel(BaseChatModel):
                     "output_tokens": usage["output_tokens"],
                     "total_tokens": usage["input_tokens"] + usage["output_tokens"],
                 }
+                cached = usage.get("cached_input_tokens")
+                reasoning = usage.get("reasoning_output_tokens")
+                if type(cached) is int and 0 <= cached <= usage["input_tokens"]:
+                    result["__ta_usage"]["input_token_details"] = {"cache_read": cached}
+                if type(reasoning) is int and 0 <= reasoning <= usage["output_tokens"]:
+                    result["__ta_usage"]["output_token_details"] = {"reasoning": reasoning}
             logger.info("CLI model request completed: %s / %s", self.provider, self.model_name)
             return result
 
