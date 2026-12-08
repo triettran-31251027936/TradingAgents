@@ -25,6 +25,7 @@ import type {
   Succession,
   TechnicalsAnswer,
 } from "../capabilities.js";
+import { FILING_SECTIONS } from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { instrumentKey, parseInstrument } from "../instrument-key.js";
 import type { Bars, FilingSection, TauricClient } from "./client.js";
@@ -198,7 +199,12 @@ export function tauricProvider(client: TauricClient) {
           };
         },
         section: async (target, { after }, call) => {
-          const answer = await client.filingSection(target, after ? { after } : {}, call);
+          const section = FILING_SECTIONS.find((name) => name === target.section);
+          if (!section || !/^\d{10}-\d{2}-\d{6}$/.test(target.accession))
+            throw new DataError("unsupported", "Tauric serves SEC accessions and sections.", {
+              source: NAME,
+            });
+          const answer = await client.filingSection({ ...target, section }, after ? { after } : {}, call);
           return {
             ...answer,
             field_states: answer.field_states ?? null,

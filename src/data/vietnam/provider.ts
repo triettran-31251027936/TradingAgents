@@ -8,6 +8,7 @@ import { addDays, isCalendarDate } from "../../contracts/index.js";
 import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement } from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
+import { archivedActions, archivedFilings } from "./disclosures.js";
 import { bidNoticeSample } from "./insider.js";
 import { archivedMacro } from "./macro.js";
 import { archivedNews } from "./news.js";
@@ -52,6 +53,9 @@ const SNAPSHOT = z.object({
   price_basis: z.object({ description: z.string().max(4000).optional() }),
   statements: z.object({ income: STATEMENT, balance: STATEMENT, cash: STATEMENT }),
   sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
+  filings_catalog: z.unknown().optional(),
+  filing_excerpts: z.unknown().optional(),
+  stock_actions: z.unknown().optional(),
   insider_dealings: z.unknown().optional(),
   share_registry: z.unknown().optional(),
   news: z.unknown().optional(),
@@ -268,6 +272,23 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
       fail("no_data", "An index has no issuer headline sample.");
   });
   const macroSeries = archivedMacro(snapshot.domestic_macro, asof);
+  function verifyIssuer(symbol: string) {
+    if (instrumentFor(symbol).instrument !== security) fail("no_data", "An index has no issuer disclosures.");
+  }
+  const filings = archivedFilings(
+    snapshot.filings_catalog,
+    snapshot.filing_excerpts,
+    asof,
+    security,
+    verifyIssuer,
+  );
+  const corporateActions = archivedActions(
+    snapshot.stock_actions,
+    asof,
+    security,
+    snapshot.prices.at(-1)?.date ?? null,
+    verifyIssuer,
+  );
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
@@ -292,6 +313,8 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
       },
       ...(news ? { news } : {}),
       ...(macroSeries ? { macroSeries } : {}),
+      ...(filings ? { filings } : {}),
+      ...(corporateActions ? { corporateActions } : {}),
       profiles: {
         async profile(symbol) {
           if (instrumentFor(symbol).instrument !== security)

@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { message } from "../contracts/index.js";
 import { CALLS } from "../contracts/limits.js";
-import { FILING_SECTIONS, type Filings } from "../data/capabilities.js";
+import type { Filings } from "../data/capabilities.js";
 import { referenceTo } from "./references.js";
 import { defineTool } from "./tool.js";
 import {
@@ -23,7 +23,7 @@ const form = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z0-9][A-Z0-9 /-]{0,11}$/, "an SEC form type such as 10-K");
+  .regex(/^[A-Z0-9][A-Z0-9 _/-]{0,39}$/, "a form listed by the data source");
 
 const FILING = z.object({
   form: z.string(),
@@ -43,13 +43,14 @@ const LIST = z.object({
   succession: z.array(z.string()),
   filings: z.array(FILING),
   next_cursor: z.string().nullable(),
+  scope: z.string().optional(),
 });
 
 export function filingsTool(filings: Filings) {
   return defineTool({
     name: "filings",
     description:
-      "SEC filings of one US-listed company, newest first: form, dates, accession and which sections can be read " +
+      "Issuer filings (SEC forms for US listings, verified archived documents for Vietnam), newest first: form, dates, accession and which sections can be read " +
       "with filing_section. Filter by form types; page with `after`.",
     kind: "data",
     parallelSafe: true,
@@ -93,13 +94,18 @@ export function filingsTool(filings: Filings) {
           succession: successionNotes(answer.succession),
           filings: listed,
           next_cursor: answer.next_cursor ?? null,
+          ...(answer.scope ? { scope: answer.scope } : {}),
         },
         provenance: provenanceOf(sourced, { subject: symbol }),
         summary: message("tool.filings", { count: listed.length }),
       };
     },
     render(answer, { id, room }) {
-      const head = [`${answer.instrument}: filings`, ...answer.succession];
+      const head = [
+        `${answer.instrument}: filings`,
+        ...answer.succession,
+        ...(answer.scope ? [answer.scope] : []),
+      ];
       if (!answer.filings.length) head.push("No filings match.");
       const rows = answer.filings.map((filing) => {
         // A predecessor's filing is listed under the company, but its sections are not read through the
@@ -144,6 +150,8 @@ const SECTION = z.object({
   text: z.string(),
   /** Why there is no text, when there is none. */
   not_given: z.string().optional(),
+  source_url: z.string().optional(),
+  text_basis: z.string().optional(),
   /** The call that reads on, or "end of section". */
   next: z.string(),
 });
@@ -168,15 +176,18 @@ export function filingSectionTool(filings: Filings) {
   return defineTool({
     name: "filing_section",
     description:
-      "The text of one section of an SEC filing (accession and section as filings lists them), part by part. " +
+      "The text of one indexed section of an issuer filing (accession and section as filings lists them), part by part. " +
       "Continue with the `from` value the previous part names.",
     kind: "data",
     parallelSafe: true,
     input: z
       .object({
         symbol,
-        accession: z.string().regex(/^\d{10}-\d{2}-\d{6}$/, "an accession such as 0000320193-26-000026"),
-        section: z.enum(FILING_SECTIONS).describe("A section filings lists for this filing"),
+        accession: z.string().regex(/^(?:\d{10}-\d{2}-\d{6}|vn-[a-z0-9-]{1,90})$/),
+        section: z
+          .string()
+          .regex(/^[a-z][a-z0-9_]{0,63}$/)
+          .describe("Copy the section ID from filings."),
         from: z
           .string()
           .regex(FROM, "the value a part names after `continue: filing_section with from=`")
@@ -194,6 +205,7 @@ export function filingSectionTool(filings: Filings) {
       });
       const answer = sourced.data;
       const content = answer.content ?? "";
+      if (skip && skip >= content.length) throw new Error("Use the continuation from filing_section.");
       // As much text as fits the part once indented (two characters a line).
       let end = Math.min(content.length, skip + PART);
       while (end > skip + 1 && indented(content.slice(skip, end)).length > PART) {
@@ -214,11 +226,13 @@ export function filingSectionTool(filings: Filings) {
           from: content ? skip : 0,
           to: content ? end : 0,
           text: part,
+          ...(answer.source_url ? { source_url: answer.source_url } : {}),
+          ...(answer.text_basis ? { text_basis: answer.text_basis } : {}),
           ...(!content && why ? { not_given: why } : {}),
           next:
-            content && end < content.length
+            end < content.length
               ? `continue: filing_section with from=${continueFrom(after, end)}`
-              : content && answer.next_cursor
+              : answer.next_cursor
                 ? `continue: filing_section with from=${continueFrom(answer.next_cursor, 0)}`
                 : "end of section",
         },
@@ -231,9 +245,16 @@ export function filingSectionTool(filings: Filings) {
     render(part) {
       const head = `${part.form} ${part.accession} (accepted ${part.accepted_at}), section ${part.section}: ${part.state ?? "state not stated"}`;
       // A by_reference section's content is the filing's own pointer to where the text is.
-      if (!part.text) return [`${head}; no text to read${part.not_given ? ` (${part.not_given})` : ""}.`];
+      const source = [part.source_url, part.text_basis].filter((value): value is string => Boolean(value));
+      if (!part.text)
+        return [
+          `${head}; no text to read${part.not_given ? ` (${part.not_given})` : ""}.`,
+          ...source,
+          ...(part.next !== "end of section" ? [part.next] : []),
+        ];
       return [
         `${head}; ${part.chars ?? "?"} characters in all; this part ${part.from}-${part.to} of this page`,
+        ...source,
         indented(part.text),
         part.next,
       ];

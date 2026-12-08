@@ -249,6 +249,7 @@ type FilingList = {
     sections?: { section: string; state?: string | null }[] | null;
   }[];
   next_cursor?: string | null;
+  scope?: string;
 };
 type FilingSectionText = {
   form: string;
@@ -261,6 +262,8 @@ type FilingSectionText = {
   content?: string | null;
   chars?: number | null;
   next_cursor?: string | null;
+  source_url?: string;
+  text_basis?: string;
 };
 export interface Filings {
   list(
@@ -269,7 +272,7 @@ export interface Filings {
     call?: Call,
   ): Promise<Sourced<FilingList>>;
   section(
-    target: { symbol: string; accession: string; section: FilingSectionName },
+    target: { symbol: string; accession: string; section: string },
     query: { after?: string },
     call?: Call,
   ): Promise<Sourced<FilingSectionText>>;
@@ -573,6 +576,9 @@ type CorporateAction = {
   cash_basis: string | null;
   /** An earlier report of this action had a different value. */
   revised: boolean;
+  source_url?: string;
+  record_date?: string;
+  published?: string;
   field_states?: FieldStates;
 };
 type CorporateActionList = {
@@ -581,6 +587,7 @@ type CorporateActionList = {
   /** The newest session the listing's daily bars hold, and whether an update is overdue. */
   through: string | null;
   stale: boolean | null;
+  scope?: string;
 };
 export interface CorporateActions {
   /** A listing's reported splits and cash distributions; an empty list does not establish that there were none. */

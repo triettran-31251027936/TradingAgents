@@ -121,6 +121,27 @@ const statements = () => ({
   quarters: [row(2, "2026-08-04"), row(3, "2026-10-30"), row(3, "2026-12-12", { net: -1 })],
   years: [row(5, "2026-03-31", { yearReport: 2025 })],
 });
+const filing = {
+  accession: "bidv-fixture",
+  form: "interim_consolidated",
+  published: "2026-11-11",
+  period_end: "2026-09-30",
+  url: "https://bidv.com.vn/fixture.pdf",
+  sha256: "c".repeat(64),
+  sections: [{ section: "customer_loans", pdf_pages: [21, 22] }],
+};
+const stockDividend = {
+  ticker: "BID.VN",
+  exchange: "HOSE",
+  published_at: "2026-12-03T11:23:37+07:00",
+  url: "https://example.com/fixture-notice.pdf",
+  sha256: "d".repeat(64),
+  ex_date: "2026-12-08",
+  record_date: "2026-12-09",
+  action_type: "stock_dividend",
+  existing_shares: 1000000,
+  new_shares: 179636,
+};
 const snapshot = () => ({
   ticker: "BID.VN",
   company_name: "BID test fixture",
@@ -137,6 +158,27 @@ const snapshot = () => ({
   insider_dealings: insider(),
   share_registry: { ticker: "BID.VN", status: "available", source_url: registryUrl },
   domestic_macro: macro(),
+  filings_catalog: {
+    ticker: "BID.VN",
+    asof: date,
+    status: "available",
+    filings: [filing, { ...filing, accession: "future", published: "2026-12-05" }],
+  },
+  filing_excerpts: [
+    { sha256: filing.sha256, page: 22, method: "ocr_vi", text: "OCR loan schedule fixture." },
+  ],
+  stock_actions: {
+    status: "available",
+    records: [
+      stockDividend,
+      {
+        ...stockDividend,
+        ex_date: "2026-12-18",
+        record_date: "2026-12-19",
+        published_at: "2026-12-04T18:00:00Z",
+      },
+    ],
+  },
   news: news(),
   news_coverage: {
     status: "available",
@@ -287,7 +329,34 @@ test("macro distinguishes published observations, retained data and withheld per
   assert.equal(gdp.coverage.missing[0].period.label, "2026-Q3");
 });
 
-test("original headless CLI returns BID price, BCTC, news, insider and macro citations", async () => {
+test("archived PDFs and ex-dates preserve the publication cutoff, issuer and original source", async () => {
+  const { provider } = vietnamSnapshot(snapshot());
+  const { filings, corporateActions } = provider.capabilities;
+  const results = await filings.list("HOSE:BID", { limit: 10, forms: ["INTERIM_CONSOLIDATED"] });
+  assert.deepEqual(
+    results.data.map((row) => row.accession),
+    ["vn-bidv-fixture"],
+  );
+  const target = { symbol: "BID.VN", accession: "vn-bidv-fixture", section: "customer_loans" };
+  const first = await filings.section(target, {});
+  assert.equal(first.content, null);
+  assert.equal(first.source_url, filing.url + "#page=21");
+  assert.equal(first.next_cursor, "22");
+  const second = await filings.section(target, { after: first.next_cursor });
+  assert.equal(second.content, "OCR loan schedule fixture.");
+  assert.match(second.text_basis, /OCR/);
+  await assert.rejects(filings.section({ ...target, symbol: "VCB.VN" }, {}), { kind: "no_data" });
+  await assert.rejects(filings.section(target, { after: "23" }), { kind: "invalid" });
+  const rights = await corporateActions.list("BID.VN");
+  assert.equal(rights.actions.length, 1);
+  assert.equal(rights.actions[0].ex_date, "2026-12-08");
+  assert.equal(rights.actions[0].record_date, "2026-12-09");
+  assert.equal(rights.actions[0].value, 0.179636);
+  assert.equal(rights.actions[0].source_url, stockDividend.url);
+  await assert.rejects(corporateActions.list("VNINDEX.VN"), { kind: "no_data" });
+});
+
+test("original headless CLI returns BID price, BCTC, news, insider, macro and disclosure citations", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-vietnam-smoke-"));
   const file = join(dir, "snapshot.json");
   const second = join(dir, "other-snapshot.json");
@@ -308,7 +377,7 @@ test("original headless CLI returns BID price, BCTC, news, insider and macro cit
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6].",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6]. Issuer filings [e7] and their text [e8] accompany the stock notice [e9].",
         }
       : {
           role: "assistant",
@@ -319,6 +388,14 @@ test("original headless CLI returns BID price, BCTC, news, insider and macro cit
             call(3, "ownership", { symbol: "BID.VN" }),
             call(4, "news", { symbol: "BID.VN", since: "2026-11-27", until: date }),
             call(5, "macro_series", { series: "vn.cpi_yoy", periods: 2 }),
+            call(6, "filings", { symbol: "BID.VN", forms: ["INTERIM_CONSOLIDATED"] }),
+            call(7, "filing_section", {
+              symbol: "BID.VN",
+              accession: "vn-bidv-fixture",
+              section: "customer_loans",
+              from: "22:0",
+            }),
+            call(8, "corporate_actions", { symbol: "BID.VN" }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -366,6 +443,9 @@ test("original headless CLI returns BID price, BCTC, news, insider and macro cit
       .map((line) => JSON.parse(line).event);
     const completed = events.find(({ type }) => type === "turn.completed");
     assert.deepEqual(completed.sources.map(({ tool }) => tool).sort(), [
+      "corporate_actions",
+      "filing_section",
+      "filings",
       "macro_series",
       "news",
       "ownership",
@@ -385,6 +465,12 @@ test("original headless CLI returns BID price, BCTC, news, insider and macro cit
     assert.match(context, /Retained issuer headline and excerpt sample/);
     assert.match(context, /BID announces stock dividend/);
     assert.match(context, /3\.14.*known from 2026-12-03/);
+    assert.match(context, /OCR loan schedule fixture/);
+    assert.match(context, /fixture\.pdf#page=22/);
+    assert.match(
+      context,
+      /2026-12-08: stock_dividend 0.179636 new shares per existing share; record date 2026-12-09/,
+    );
     const archives = join(dir, "vietnam-snapshots");
     const [scope] = await readdir(archives);
     const bySession = await readdir(join(archives, scope, "sessions"));

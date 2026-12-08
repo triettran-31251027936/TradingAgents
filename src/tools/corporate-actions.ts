@@ -15,6 +15,9 @@ const ACTION = z.object({
   unit: z.string().nullable(),
   cash_basis: z.string().nullable(),
   revised: z.boolean(),
+  source_url: z.string().optional(),
+  record_date: z.string().optional(),
+  published: z.string().optional(),
   notes: z.string().optional(),
 });
 const OUT = z.object({
@@ -24,13 +27,14 @@ const OUT = z.object({
   actions: z.array(ACTION),
   through: z.string().nullable(),
   stale: z.boolean().nullable(),
+  scope: z.string().optional(),
 });
 
 export function corporateActionsTool(actions: CorporateActions) {
   return defineTool({
     name: "corporate_actions",
     description:
-      "A US-listed security's reported splits (with their ratio) and cash distributions (amount per share, ex-date), " +
+      "A security's reported splits and distributions, including verified Vietnam stock-dividend notices when archived, " +
       "newest first: for dividend history, yield over a period, and total return. An empty list does not establish " +
       "that there were none.",
     kind: "data",
@@ -51,6 +55,9 @@ export function corporateActionsTool(actions: CorporateActions) {
             unit: action.unit,
             cash_basis: action.cash_basis,
             revised: action.revised,
+            ...(action.source_url ? { source_url: action.source_url } : {}),
+            ...(action.record_date ? { record_date: action.record_date } : {}),
+            ...(action.published ? { published: action.published } : {}),
             ...(notes ? { notes } : {}),
           };
         });
@@ -61,6 +68,7 @@ export function corporateActionsTool(actions: CorporateActions) {
           actions: listed,
           through: answer.through,
           stale: answer.stale,
+          ...(answer.scope ? { scope: answer.scope } : {}),
         },
         provenance: provenanceOf(sourced, { subject: symbol, as_of: answer.through }),
         summary: message("tool.corporateActions", { count: listed.length }),
@@ -68,7 +76,8 @@ export function corporateActionsTool(actions: CorporateActions) {
     },
     render(answer, { id, room }) {
       const head = [
-        `${answer.instrument}: splits and cash distributions, newest first${answer.through ? `, through ${answer.through}` : ""}${answer.stale ? " (the source calls it stale)" : ""}`,
+        `${answer.instrument}: corporate actions, newest first${answer.through ? `, through ${answer.through}` : ""}${answer.stale ? " (the source calls it stale)" : ""}`,
+        ...(answer.scope ? [answer.scope] : []),
         ...(answer.actions.length ? [] : ["None reported. That does not establish that there were none."]),
       ];
       const rows = answer.actions.map((action) => {
@@ -76,7 +85,16 @@ export function corporateActionsTool(actions: CorporateActions) {
           action.action_type === "split"
             ? `split ${action.value === null ? "ratio not given" : `${action.value} shares for each 1`}`
             : `${action.action_type} ${action.value === null ? "amount not given" : `${action.value} ${action.unit ?? ""}`.trimEnd()}${action.cash_basis ? ` (${action.cash_basis.replaceAll("_", " ")})` : ""}`;
-        return `${action.ex_date}: ${what}${action.revised ? "; revised since first reported" : ""}${action.notes ? `; ${action.notes}` : ""}`;
+        return [
+          `${action.ex_date}: ${what}`,
+          action.record_date && `record date ${action.record_date}`,
+          action.published && `published ${action.published}`,
+          action.revised && "revised since first reported",
+          action.notes,
+          action.source_url,
+        ]
+          .filter(Boolean)
+          .join("; ");
       });
       return [...head, ...shownOf(rows, roomIn(room, head), id ? referenceTo(id, "actions") : undefined)];
     },

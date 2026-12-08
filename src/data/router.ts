@@ -40,7 +40,7 @@ export const CAPABILITY_LABELS: { readonly [Name in Capability]: string } = {
   quotes: "Quotes",
   priceHistory: "Price history",
   statements: "Financial statements",
-  filings: "SEC filings",
+  filings: "Issuer filings",
   news: "News",
   profiles: "Company profiles",
   ownership: "Insider and institutional ownership",
