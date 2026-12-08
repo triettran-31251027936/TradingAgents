@@ -242,6 +242,16 @@ const INSIDERS = z.object({
     .nullable(),
   /** The first date asked about: `start`, or failing one, `end`. */
   asked_from: z.string().nullable(),
+  notice_sample: z
+    .object({
+      from: isoDate,
+      through: isoDate,
+      reviewed_titles: z.number().int().positive(),
+      aggregator_rows: z.number().int().nonnegative(),
+      sources: z.array(z.url()),
+      governance_through: isoDate.nullable(),
+    })
+    .optional(),
   trades: z.array(TRADE),
   next_cursor: z.string().nullable(),
 });
@@ -278,7 +288,8 @@ export function ownershipTool(ownership: Ownership) {
       "directors and large holders from SEC Form 4 filings, newest first: date, code (P purchase, S sale, A award, " +
       "M exercise, F tax withholding), shares, price, holding after, and who. view institutional: institutional " +
       "managers' 13F holdings for one quarter (the latest complete one by default), largest first, each manager's " +
-      "report as filed.",
+      "report as filed. For a Vietnamese archive this may return a dated public-disclosure sample, " +
+      "including its source coverage and the last period confirmed by an issuer governance report.",
     kind: "data",
     parallelSafe: true,
     input: z.object({
@@ -369,16 +380,33 @@ export function ownershipTool(ownership: Ownership) {
           instrument: instrumentLine(answer.instrument),
           coverage: answer.coverage ?? null,
           asked_from: start ?? end ?? null,
+          ...(answer.notice_sample ? { notice_sample: answer.notice_sample } : {}),
           trades,
           next_cursor: answer.next_cursor ?? null,
         },
-        provenance: provenanceOf(sourced, { subject: symbol, as_of: answer.coverage?.through }),
-        summary: message("tool.insider", { count: trades.length, more: Boolean(answer.next_cursor) }),
+        provenance: provenanceOf(sourced, {
+          subject: symbol,
+          as_of: answer.notice_sample?.through ?? answer.coverage?.through,
+        }),
+        summary: answer.notice_sample
+          ? message("tool.insiderSample", { count: answer.notice_sample.reviewed_titles })
+          : message("tool.insider", { count: trades.length, more: Boolean(answer.next_cursor) }),
       };
     },
     render(answer, { id, room }) {
       if ("holders" in answer) return holderLines(answer, id, room);
-      const { trades, coverage } = answer;
+      const { trades, coverage, notice_sample: sample } = answer;
+      if (sample) {
+        return [
+          `${answer.instrument}: public insider disclosure sample from ${sample.from} to ${sample.through}`,
+          `Reviewed ${sample.reviewed_titles} issuer publication titles alongside ${sample.aggregator_rows} archived CafeF records and VSDC ownership transfer notices.`,
+          "No matching transaction notice found in this sample. Activity outside these disclosures cannot be ruled out.",
+          sample.governance_through
+            ? `The latest verified issuer governance period confirming no insider transactions ends on ${sample.governance_through}.`
+            : "No issuer governance period has been verified in this archive.",
+          ...sample.sources.map((source) => `source: ${source}`),
+        ];
+      }
       const head = [`${answer.instrument}: insider transactions`];
       // An empty page means "none found" only when the source says it covered the dates asked about.
       if (coverage) {

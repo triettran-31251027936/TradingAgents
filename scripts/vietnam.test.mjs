@@ -12,6 +12,54 @@ import { fileURLToPath } from "node:url";
 import { vietnamSnapshot } from "../dist/data/vietnam/provider.js";
 
 const date = "2026-12-04";
+const windowStart = "2025-12-04";
+const observed = `${date}T08:28:54.631888+07:00`;
+const registryUrl = "https://vsdc.vn/vi/s-detail/2015";
+const insider = () => ({
+  ticker: "BID.VN",
+  asof: date,
+  status: "available",
+  retrieved_at: observed,
+  source_page: "https://cafef.vn/du-lieu/Lich-su-giao-dich-bid-6.chn",
+  source_total: 1,
+  retrieved_count: 1,
+  warnings: [],
+  records: [{ ticker: "BID.VN", source_announcement_date: "2024-01-10" }],
+  issuer_disclosure_index: {
+    ticker: "BID.VN",
+    asof: date,
+    source_url: "https://bidv.com.vn/vn/quan-he-nha-dau-tu/thong-tin-co-dong",
+    source_sha256: "a".repeat(64),
+    status: "observed",
+    observed_at: observed,
+    window_start: windowStart,
+    window_end: date,
+    oldest_index_publication: windowStart,
+    window_record_count: 1,
+    window_publications: [{ published: "2026-12-03" }],
+    candidate_notice_count: 0,
+    candidate_notices: [],
+  },
+  vsdc_transfers: {
+    source_url: registryUrl,
+    status: "available",
+    observed_at: observed,
+    published_window_start: windowStart,
+    warnings: [],
+    records: [],
+  },
+  issuer_period_reports: [
+    {
+      status: "verified",
+      reported_transactions: 0,
+      published: "2026-07-30",
+      period_start: "2026-01-01",
+      period_end: "2026-06-30",
+      url: "https://bidv.com.vn/fixture.pdf",
+      sha256: "b".repeat(64),
+    },
+  ],
+});
 const bar = (date, close) => ({
   date,
   close,
@@ -47,6 +95,8 @@ const snapshot = () => ({
   price_basis: { description: "Unadjusted close from the fixture" },
   statements: { income: statements(), balance: statements(), cash: statements() },
   sources: [{ name: "income", url: "https://iq.vietcap.com.vn/statements/income" }],
+  insider_dealings: insider(),
+  share_registry: { ticker: "BID.VN", status: "available", source_url: registryUrl },
   metrics: {
     pe_ttm: { value: 6.72, unit: "ratio", status: "available", asof: date },
     pb: { value: 1.18, unit: "ratio", status: "available", asof: date },
@@ -123,7 +173,31 @@ function cli(args, env) {
   return once(child, "close").then(([code]) => ({ code, stdout, stderr }));
 }
 
-test("original headless CLI returns BID price and BCTC citations through its own tools", async () => {
+test("ownership publishes bounded notice coverage and withholds amended or incomplete sources", async () => {
+  const input = snapshot();
+  const { provider } = vietnamSnapshot(input);
+  const transactions = provider.capabilities.ownership.transactions;
+  const result = await transactions("BID.VN", { limit: 5 });
+  assert.deepEqual(result.data, []);
+  assert.equal(result.coverage, undefined);
+  assert.equal(result.notice_sample.governance_through, "2026-06-30");
+  await assert.rejects(transactions("BID.VN", { limit: 5, start: "2025-12-01" }), { kind: "no_data" });
+  await assert.rejects(transactions("BID.VN", { limit: 5, codes: ["P"] }), { kind: "unsupported" });
+  const withNotice = snapshot();
+  withNotice.insider_dealings.issuer_disclosure_index.candidate_notice_count = 1;
+  assert.equal(vietnamSnapshot(withNotice).provider.capabilities.ownership, undefined);
+  const lateSource = snapshot();
+  lateSource.insider_dealings.vsdc_transfers.observed_at = "2026-12-05T08:28:54.631888+07:00";
+  assert.equal(vietnamSnapshot(lateSource).provider.capabilities.ownership, undefined);
+  const futureReport = snapshot();
+  futureReport.insider_dealings.issuer_period_reports[0].published = "2026-12-05";
+  const future = await vietnamSnapshot(futureReport).provider.capabilities.ownership.transactions("BID.VN", {
+    limit: 1,
+  });
+  assert.equal(future.notice_sample.governance_through, null);
+});
+
+test("original headless CLI returns BID price, BCTC and insider citations through its own tools", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-vietnam-smoke-"));
   const file = join(dir, "snapshot.json");
   const second = join(dir, "other-snapshot.json");
@@ -144,7 +218,7 @@ test("original headless CLI returns BID price and BCTC citations through its own
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3].",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching notice in the sample [e4].",
         }
       : {
           role: "assistant",
@@ -152,6 +226,7 @@ test("original headless CLI returns BID price and BCTC citations through its own
             call(0, "price_history", { symbol: "BID.VN", period: "5d", end: date }),
             call(1, "statements", { symbol: "BID.VN", statement: "income_statement", periods: 1 }),
             call(2, "profile", { symbol: "BID.VN" }),
+            call(3, "ownership", { symbol: "BID.VN" }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -199,6 +274,7 @@ test("original headless CLI returns BID price and BCTC citations through its own
       .map((line) => JSON.parse(line).event);
     const completed = events.find(({ type }) => type === "turn.completed");
     assert.deepEqual(completed.sources.map(({ tool }) => tool).sort(), [
+      "ownership",
       "price_history",
       "profile",
       "statements",
@@ -210,6 +286,8 @@ test("original headless CLI returns BID price and BCTC citations through its own
     assert.match(context, /8,350,000,000,000|8350000000000|8.35T/);
     assert.match(context, /VND/);
     assert.match(context, /1\.18/);
+    assert.match(context, /No matching transaction notice found in this sample/);
+    assert.match(context, /latest verified issuer governance period .* ends on 2026-06-30/);
     const archives = join(dir, "vietnam-snapshots");
     const [scope] = await readdir(archives);
     const bySession = await readdir(join(archives, scope, "sessions"));

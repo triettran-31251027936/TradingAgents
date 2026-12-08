@@ -803,6 +803,8 @@ event odds from Polymarket; the rest is not available.
     `${count} holders, quarter ending ${quarter}`,
   "tool.insider": ({ count, more }: { count: number; more: boolean }) =>
     `${count} transaction${count === 1 ? "" : "s"}${more ? " (more exist)" : ""}`,
+  "tool.insiderSample": ({ count }: { count: number }) =>
+    `public sample, ${count} disclosure titles reviewed`,
   "tool.technicals": ({ through }: { through: string }) => `through ${through}`,
   "tool.seriesCandidates": ({ count }: { count: number }) => `${count} candidate series`,
   "tool.seriesEmpty": () => "no periods",

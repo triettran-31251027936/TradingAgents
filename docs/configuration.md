@@ -42,8 +42,11 @@ publication and units. Cash flow periods are shown as reported.
 Sessions and memory for this mode stay under the file's SHA-256 in `vietnam-snapshots/` inside the
 TradingAgents directory. Use the same file for `--resume` or `--continue`. Tauric session sync is
 disabled for these turns. This mode currently serves quotes, daily history, issuer profiles and their
-verified closing-date valuation multiples, plus income, balance and cash-flow statements. Other data
-capabilities, such as estimates and full news articles, are reported as unavailable.
+verified closing-date valuation multiples, plus income, balance and cash-flow statements. The
+`ownership` tool also serves verified BID public-disclosure samples from BIDV, VSDC and CafeF.
+It reports the observation window and governance cutoff. An empty sample leaves activity outside
+those disclosures unknown. Other data capabilities, such as estimates and full news articles, are
+reported as unavailable.
 
 | Environment variable                                                                              | Sets                                                                               |
 | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

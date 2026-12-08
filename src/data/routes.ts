@@ -16,7 +16,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } 
   filings: ["tauric"],
   news: ["tauric"],
   profiles: ["vietnam", "tauric"],
-  ownership: ["tauric"],
+  ownership: ["vietnam", "tauric"],
   corporateActions: ["tauric"],
   technicals: ["tauric"],
   macroSeries: ["tauric"],

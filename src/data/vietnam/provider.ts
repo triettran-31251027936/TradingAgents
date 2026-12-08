@@ -8,6 +8,7 @@ import { addDays, isCalendarDate } from "../../contracts/index.js";
 import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement } from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
+import { bidNoticeSample } from "./insider.js";
 
 const SOURCE = "Vietcap public data, Trading Agents Vietnam archive";
 const WINDOW = 32 * 1024 * 1024;
@@ -49,6 +50,8 @@ const SNAPSHOT = z.object({
   price_basis: z.object({ description: z.string().max(4000).optional() }),
   statements: z.object({ income: STATEMENT, balance: STATEMENT, cash: STATEMENT }),
   sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
+  insider_dealings: z.unknown(),
+  share_registry: z.unknown(),
   metrics: z
     .object({
       market_cap_at_canonical_close: METRIC.optional(),
@@ -194,6 +197,10 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     classification: { instrument_type: "index" },
   };
   const basis = snapshot.price_basis.description ?? "Vietcap daily bars as retained by the desktop.";
+  const noticeSample =
+    snapshot.ticker === "BID.VN"
+      ? bidNoticeSample(snapshot.insider_dealings, snapshot.share_registry, asof)
+      : undefined;
 
   function instrumentFor(symbol: string): { instrument: Instrument; bars: Bars; price_basis: string } {
     const { kind, id } = parseInstrument(symbol);
@@ -321,6 +328,28 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
           };
         },
       },
+      ...(noticeSample
+        ? {
+            ownership: {
+              async transactions(symbol, query) {
+                if (instrumentFor(symbol).instrument !== security)
+                  fail("no_data", "An index has no issuer insider disclosures.");
+                if (query.after || query.codes?.length)
+                  fail("unsupported", "A public-disclosure sample has no cursor or SEC transaction codes.");
+                if (
+                  (query.start && query.start < noticeSample.from) ||
+                  (query.end && query.end > asof) ||
+                  (query.start ?? noticeSample.from) > (query.end ?? asof)
+                )
+                  fail(
+                    "no_data",
+                    `The retained public-disclosure sample covers ${noticeSample.from} to ${asof}.`,
+                  );
+                return { instrument: security, data: [], filings: {}, notice_sample: noticeSample };
+              },
+            },
+          }
+        : {}),
       statements: {
         async statement(symbol, query): Promise<Statement> {
           if (instrumentFor(symbol).instrument !== security)

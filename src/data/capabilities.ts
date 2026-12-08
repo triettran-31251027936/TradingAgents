@@ -479,6 +479,15 @@ type InsiderTransactions = {
     not_yet_served?: number | null;
     complete_after?: string | null;
   } | null;
+  /** Bounded public-disclosure review for markets without a Form 4 equivalent in this tool. */
+  notice_sample?: {
+    from: string;
+    through: string;
+    reviewed_titles: number;
+    aggregator_rows: number;
+    sources: string[];
+    governance_through: string | null;
+  };
   data: {
     accession: string;
     transaction_date?: string | null;
