@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
@@ -154,6 +155,24 @@ def _read_page(filing, page, cache_dir):
         return _page_text(filing["sha256"], page, str(cache_dir))
     except (OSError, ImportError, IndexError, ValueError, PdfiumError, subprocess.SubprocessError):
         return "extraction_unavailable", ""
+
+
+def archived_excerpts(evidence, cache_dir):
+    """Export bounded text from the same verified and indexed PDFs as filing_section."""
+    indexed = {
+        (filing["sha256"], page)
+        for filing in evidence["filings"]
+        for section in filing["sections"]
+        for page in section["pdf_pages"]
+    }
+
+    def extract(key):
+        sha256, page = key
+        method, text = _read_page({"sha256": sha256}, page, cache_dir)
+        return {"sha256": sha256, "page": page, "method": method, "text": text[:20_000]}
+
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        return list(workers.map(extract, sorted(indexed)[:100]))
 
 
 def tools_for(evidence, cache_dir):

@@ -43,6 +43,8 @@ PUBLIC_FIELDS = (
     "benchmark",
     "price_basis",
     "statements",
+    "filings_catalog",
+    "stock_actions",
     "sources",
     "metrics",
     "company_profile",
@@ -148,7 +150,7 @@ def read_research(lines, question):
     }
 
 
-def run_native(quant, binary, profile, *, model):
+def run_native(quant, binary, profile, *, model, filing_cache=None):
     binary, profile = Path(binary), Path(profile)
     if (
         not binary.is_absolute()
@@ -160,7 +162,9 @@ def run_native(quant, binary, profile, *, model):
     ticker, day = quant["ticker"], quant["analysis_date"]
     question = (
         f"Research {ticker} from the Vietnamese snapshot dated {day}. Collect its quote, statements, "
-        "issuer disclosures, news and macro evidence using the available tools. Delegate once each to "
+        "issuer disclosures, news and macro evidence using the available tools. If filings and corporate_actions "
+        "are provided, cite indexed issuer pages and verify material ex-dates against the latest quote before "
+        "assessing technicals and risk. Distinguish record dates from ex-dates. Delegate once each to "
         "equity, macro, quant and risk with relevant evidence IDs. Wait for all four completed reports. "
         "Synthesize in Vietnamese with citations and identify gaps. This is public research for a "
         "separate Portfolio Manager step. Do not propose or place an order."
@@ -170,9 +174,12 @@ def run_native(quant, binary, profile, *, model):
     with TemporaryDirectory(prefix="tradingagents-native-review-") as directory:
         folder = Path(directory)
         archive = folder / "quantitative.json"
-        archive.write_text(
-            json.dumps({key: quant[key] for key in PUBLIC_FIELDS if key in quant}), encoding="utf-8"
-        )
+        snapshot = {key: quant[key] for key in PUBLIC_FIELDS if key in quant}
+        if filing_cache is not None and (snapshot.get("filings_catalog") or {}).get("filings"):
+            from desktop.issuer_filings import archived_excerpts
+
+            snapshot["filing_excerpts"] = archived_excerpts(snapshot["filings_catalog"], filing_cache)
+        archive.write_text(json.dumps(snapshot), encoding="utf-8")
         home = folder / "native"
         home.mkdir(mode=0o700)
         (home / "config.json").write_text(
@@ -365,7 +372,9 @@ def analyze(ticker, day, cfg, *, html=True, emit):
         raise ValueError("Native Portfolio Manager requires its configured Codex CLI route.")
     quant = _collect_quantitative(ticker, day, cfg, emit, cfg["results_dir"])
     emit("progress", {"message": "Đang phân tích với bốn nhóm nghiên cứu của TradingAgents v1.0.2."})
-    research = run_native(quant, binary, profile, model=spec["model"])
+    research = run_native(
+        quant, binary, profile, model=spec["model"], filing_cache=cfg["data_cache_dir"]
+    )
     emit("progress", {"message": "Đã nhận đủ bốn báo cáo. Portfolio Manager đang đánh giá."})
     usage = TokenUsage()
     model = create_llm_client(
