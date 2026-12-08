@@ -57,10 +57,10 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
       planFile,
       JSON.stringify({
         agents: {
-          equity: { model: "deepseek/deepseek-flash", reasoning: "low" },
+          equity: { model: "deepseek/deepseek-flash", reasoning: "none" },
           macro: { model: "codex-cli/codex-specialist", reasoning: "low" },
           quant: { model: "codex-cli/codex-specialist", reasoning: "low" },
-          risk: { model: "deepseek/deepseek-flash", reasoning: "low" },
+          risk: { model: "deepseek/deepseek-flash", reasoning: "none" },
         },
         deepseek: { maxRequests: 2, maxOutputTokens: 2048 },
       }),
@@ -152,6 +152,7 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
     );
     assert.equal(requests.length, 2);
     assert.ok(requests.every((request) => request.max_tokens <= 2048));
+    assert.ok(requests.every((request) => request.thinking?.type === "disabled"));
     assert.ok(requests.every((request) => /29350|29,350/.test(JSON.stringify(request.messages))));
     assert.ok(outcome.evidence.some(({ tool }) => tool === "quote"));
     assert.match(outcome.answer, /29,350/);

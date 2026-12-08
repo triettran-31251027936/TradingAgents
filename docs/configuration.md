@@ -72,8 +72,8 @@ credential command or environment variable. The team profile contains model name
 ```json
 {
   "agents": {
-    "equity": { "model": "deepseek/deepseek-flash", "reasoning": "low" },
-    "risk": { "model": "deepseek/deepseek-flash", "reasoning": "low" },
+    "equity": { "model": "deepseek/deepseek-flash", "reasoning": "none" },
+    "risk": { "model": "deepseek/deepseek-flash", "reasoning": "none" },
     "macro": { "model": "codex-cli/gpt-6.1-sol", "reasoning": "low" },
     "quant": { "model": "codex-cli/gpt-6.1-sol", "reasoning": "low" }
   },
@@ -83,7 +83,8 @@ credential command or environment variable. The team profile contains model name
 
 The main agent delegates through the native `run_agent` tool. Its specialists can read cited
 records passed with their briefs. DeepSeek specialists share the request limit for each question.
-Failed requests count against the limit. The output cap applies to each DeepSeek request and
+Failed requests count against the limit. Use `none` to reserve the output cap for tool calls and
+reports instead of private reasoning tokens. The output cap applies to each DeepSeek request and
 does not set a dollar budget. Run events identify the provider and model actually selected for
 each role.
 

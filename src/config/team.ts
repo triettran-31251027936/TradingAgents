@@ -14,7 +14,7 @@ const CONFIG = z.strictObject({
     z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/),
     z.strictObject({
       model: z.string().regex(/^(codex-cli|deepseek)\/[a-zA-Z0-9_.-]{1,100}$/),
-      reasoning: z.enum(["low", "medium", "high", "xhigh", "max", "provider-default"]).optional(),
+      reasoning: z.enum(["none", "low", "medium", "high", "xhigh", "max", "provider-default"]).optional(),
     }),
   ),
   deepseek: z.strictObject({
