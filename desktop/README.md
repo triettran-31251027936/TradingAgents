@@ -25,6 +25,22 @@ Credentials continue to be managed by the original provider. The app does not
 copy Codex tokens into TradingAgents, request keys in chat or store tokens in its
 renderer. OAuth callback mailboxes are temporary private local files.
 
+## Native v1.0.2 review
+
+`TRADINGAGENTS_ANALYSIS_ENGINE=native` in the desktop engine's `.env` selects a
+saved Vietnamese equity run through the native TradingAgents research engine.
+The desktop looks for `bin/tradingagents-native` and `config/native-team.json`
+under its engine directory. `TRADINGAGENTS_NATIVE_BIN` and `TRADINGAGENTS_TEAM`
+accept absolute overrides. The profile needs the existing DeepSeek credential
+and Codex CLI sign-in. Backtest and settlement continue to use their existing
+entry points.
+
+Portfolio Manager receives the four completed specialist reports and the dated
+public snapshot. It returns a structured action, requested allocation fraction
+and limit. The desktop calculates the quantity from the local paper book, checks
+the market-date and data rules, and saves eligible proposals for separate user
+approval. The research report lists the native roles and their model routes.
+
 ## Build on this Mac
 
 The checkout and its `.venv` must remain at the path embedded during the build.

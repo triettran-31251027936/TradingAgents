@@ -94,6 +94,7 @@ class RoleModel(Runnable):
 
             if schema is PortfolioDecision:
                 schema = ExecutablePortfolioDecision
+            if isinstance(schema, type) and issubclass(schema, PortfolioDecision):
                 from tradingagents.llm_clients.cli_client import CLIChatModel
 
                 if isinstance(model, CLIChatModel) and model.provider == "codex_cli":

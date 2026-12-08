@@ -125,7 +125,8 @@ def _news_context(quant, source):
 
 
 class Runtime:
-    def __init__(self, cfg, *, quant=None, book=None, portfolio_risk=None, emit=None, preflight=False):
+    def __init__(self, cfg, *, quant=None, book=None, portfolio_risk=None, emit=None, preflight=False,
+                 include_sizing=True):
         self.cfg = cfg
         self.quant = quant
         self.book = book
@@ -148,7 +149,7 @@ class Runtime:
         self._checkpoint = None
         from desktop.account_metrics import evidence
 
-        self.account_metrics = evidence(quant, book) if quant else None
+        self.account_metrics = evidence(quant, book) if quant and include_sizing else None
         from desktop.budget import PaidBudget
 
         self.paid_budget = PaidBudget(cfg)

@@ -321,6 +321,11 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
 
     q = result.get("quantitative")
     text = "## Canonical evidence and virtual execution\n\n"
+    if native := result.get("native_research"):
+        text += "### TradingAgents v1.0.2 · Báo cáo theo vai trò\n\n"
+        for report in native["reports"].values():
+            text += f"#### {cell(report['role'])} · {cell(report['provider'])} / {cell(report['model'])}\n\n"
+            text += report["report"] + "\n\n"
     evaluation = result.get("evaluation_context")
     if evaluation:
         text += "### Backtest · phân tích hồi cứu\n\n" + cell(evaluation["scope"]) + "\n\n"

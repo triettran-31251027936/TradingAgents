@@ -52,11 +52,10 @@ def execution_details(cfg):
 
 def provenance_markdown(details):
     text = "## Model selection and transport\n\n"
-    text += (
-        "Mode: per-role extension; the quick/deep labels above are only defaults.\n\n"
-        if details["mode"] == "per_role_extension"
-        else "Mode: original TradingAgents quick/deep allocation.\n\n"
-    )
+    text += {
+        "per_role_extension": "Mode: per-role extension; the quick/deep labels above are only defaults.\n\n",
+        "native_review": "Mode: native TradingAgents v1.0.2 research and structured Portfolio Manager review.\n\n",
+    }.get(details["mode"], "Mode: original TradingAgents quick/deep allocation.\n\n")
     text += "| Role | Provider | Requested model | Requested effort |\n| --- | --- | --- | --- |\n"
     for role, model in details["models"].items():
         values = [role, model["provider"], model["requested_model"], model.get("requested_effort", "provider default / not recorded")]
@@ -65,8 +64,9 @@ def provenance_markdown(details):
             + " | ".join(str(x).replace("|", "\\|").replace("\n", " ") for x in values)
             + " |\n"
         )
-    text += "\nMemory uses Quick only when settlement needs a reflection. "
-    text += "A CLI model named `default` is chosen by that CLI; Quick and Deep can resolve to the same model.\n"
+    if details["mode"] != "native_review":
+        text += "\nMemory uses Quick only when settlement needs a reflection. "
+        text += "A CLI model named `default` is chosen by that CLI; Quick and Deep can resolve to the same model.\n"
     if details["cli_api_controls_not_forwarded"]:
         text += (
             "\nAPI controls not forwarded by the CLI adapter: "

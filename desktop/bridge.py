@@ -887,6 +887,15 @@ def dispatch(action, payload):
             if integration_path.is_file() and not integration_path.is_symlink()
             else {}
         )
+        if research := integration.get("native_research"):
+            from desktop.native_review import SPECIALISTS
+
+            for role, label in SPECIALISTS.items():
+                if text := research.get("reports", {}).get(role, {}).get("report"):
+                    sections.append({
+                        "name": label, "group": "TradingAgents v1.0.2",
+                        "text": text, "html": markdown(text),
+                    })
         review = report_coverage_review(path.parent, integration)
         if review:
             integration["buy_coverage_review"] = review
@@ -903,8 +912,15 @@ def dispatch(action, payload):
         from tradingagents.memory import TradingMemoryLog
 
         return {"entries": TradingMemoryLog(cfg).load_entries()}
-    if action == "analyze":
+    if action == "analyze" and os.environ.get("TRADINGAGENTS_ANALYSIS_ENGINE") != "native":
         return analyze(payload, cfg)
+    if action in {"analyze", "native_analyze"}:
+        from desktop.native_review import analyze as native_analyze
+
+        options, ticker, _, asset, portfolio, day = _analysis_request(payload, cfg)
+        if asset != "stock" or portfolio is not None or not options["save"]:
+            raise ValueError("Native review requires a saved equity report and uses the local paper account.")
+        return native_analyze(ticker, day, cfg, html=options["html"], emit=emit)
     if action == "backtest":
         from tradingagents.backtest import iter_grid, run_backtest, summarize
 
