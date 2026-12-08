@@ -584,7 +584,8 @@ def test_news_prompt_keeps_full_tool_response_and_removes_only_identical_snapsho
     q = bundle()
     q["analysis_date"] = day
     q["market_news"] = {"records": [exact, changed, untouched], "status": "available"}
-    company = {"title": "Original company headline", "published": day}
+    company = {"headline": "Original company headline", "published": day,
+               "url": "https://iq.vietcap.com.vn/sample"}
     q["news"] = [company]
     q["news_coverage"] = {"status": "available", "end_date": day}
     data = {"upstream": "International original", "vneconomy_rss": {
@@ -600,22 +601,30 @@ def test_news_prompt_keeps_full_tool_response_and_removes_only_identical_snapsho
     assert snapshot["market_news"]["record_ids_in_get_global_news"] == ["one"]
     assert changed["excerpt"] in system.content and untouched["excerpt"] in system.content
     assert q["market_news"]["records"] == [exact, changed, untouched]
-    for role in ("Market Analyst", "Portfolio Manager"):
-        assert exact["excerpt"] in runtime.prompt([msg], role)[0].content
+    for role in ("Market Analyst", "Research Manager", "Trader", "Neutral Analyst", "Portfolio Manager"):
+        prompt = runtime.prompt([msg], role)
+        assert exact["excerpt"] in prompt[0].content
+        downstream, _ = json.JSONDecoder().raw_decode("{" + prompt[0].content.split("\n{", 1)[1])
+        assert downstream["company_news"] == {"items": [company]}
+        assert downstream["news_coverage"] == q["news_coverage"]
+        receipt = runtime._verify_input(role, prompt, prompt[0].content)
+        assert receipt["evidence_section_sha256"]["company_news"] == vietnam.digest(
+            {"items": [company]}
+        )
     failed = msg.model_copy(update={"status": "error"})
     assert exact["excerpt"] in runtime.prompt([failed], "News Analyst")[0].content
 
     initial = runtime.prompt([], "News Analyst")[0].content
-    assert company["title"] in initial and exact["excerpt"] in initial
+    assert company["headline"] in initial and exact["excerpt"] in initial
     company_result = ToolMessage(
         name="get_news", tool_call_id="company",
         content=json.dumps({"snapshot_coverage": q["news_coverage"], "items": [company]}),
     )
     system, output = runtime.prompt([company_result], "News Analyst")
     result, _ = json.JSONDecoder().raw_decode("{" + system.content.split("\n{", 1)[1])
-    assert company["title"] not in system.content and output == company_result
+    assert company["headline"] not in system.content and output == company_result
     assert result["company_news"] == {"items": [], "items_in_get_news": 1}
-    assert company["title"] in runtime.prompt(
+    assert company["headline"] in runtime.prompt(
         [company_result.model_copy(update={"status": "error"})], "News Analyst"
     )[0].content
 

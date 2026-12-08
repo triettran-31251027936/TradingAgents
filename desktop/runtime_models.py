@@ -209,10 +209,13 @@ class Runtime:
     def _role_context(self, role, source):
         if role == "News Analyst":
             return _news_context(self.quant, source)
+        quant = self.quant
+        if quant.get("news"):
+            quant = {**quant, "company_news": {"items": quant["news"]}}
         if role == "Market Analyst":
-            return {**self.quant, "market_snapshot": self.market_input}
+            return {**quant, "market_snapshot": self.market_input}
         if role == "Fundamentals Analyst":
-            return {**self.quant, "latest_financial_statements": self.statement_input}
+            return {**quant, "latest_financial_statements": self.statement_input}
         if self.portfolio_risk:
             from desktop.portfolio_risk import DECISION_ROLES
 
@@ -223,8 +226,8 @@ class Runtime:
                         **risk,
                         "optimization": {k: v for k, v in risk["optimization"].items() if k != "frontier"},
                     }
-                return {**self.quant, "portfolio_risk": risk}
-        return self.quant
+                return {**quant, "portfolio_risk": risk}
+        return quant
 
     def _verify_input(self, role, value, serialized):
         from desktop.vietnam import capsule
