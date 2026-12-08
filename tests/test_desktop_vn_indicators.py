@@ -236,6 +236,48 @@ def test_historical_price_anchor_restores_absolute_scale_without_changing_return
     assert delayed["reason"] == "source_unavailable"
 
 
+def test_preopen_analysis_anchors_previous_session_before_calculating(tmp_path, monkeypatch):
+    from desktop import share_registry
+
+    class Morning(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat("2026-12-08T07:30:00+07:00").astimezone(tz)
+
+    class CheckedMetricsInputs(Exception):
+        pass
+
+    stamp = int(pd.Timestamp("2026-12-07T09:00:00+07:00").timestamp())
+    candle = [{"t": [stamp], "o": [25388.62], "h": [25558.16],
+               "l": [24880], "c": [24880], "v": [5370245]}]
+    anchor = {"Symbol": "BID", "Ngay": "07/12/2026", "GiaMoCua": 29.95, "GiaCaoNhat": 30.15,
+              "GiaThapNhat": 29.35, "GiaDongCua": 29.35, "GiaDieuChinh": 24.88}
+
+    def request(_session, url, payload=None):
+        if url == vietnam.CHART:
+            return candle if payload["symbols"] == ["BID"] else {}
+        if "PriceHistory.ashx" in url:
+            assert "StartDate=12%2F07%2F2026" in url
+            return {"Success": True, "Data": {"TotalCount": 1, "Data": [anchor]}}
+        return {}
+
+    def verify_inputs(prices, _book, _benchmark, *, price_basis, **_):
+        assert prices[-1]["date"] == "2026-12-07"
+        assert prices[-1]["close"] == 29350
+        assert price_basis["status"] == "anchored"
+        assert price_basis["vietcap_adjusted_close_vnd"] == 24880
+        raise CheckedMetricsInputs
+
+    monkeypatch.setattr(vietnam, "datetime", Morning)
+    monkeypatch.setattr(vietnam, "_request", request)
+    monkeypatch.setattr(vietnam, "listed_symbols", lambda *_args, **_kw: [{"symbol": "BID", "board": "HOSE"}])
+    monkeypatch.setattr(vietnam, "collect_news", lambda *_args: ([{"headline": "BID"}], {}))
+    monkeypatch.setattr(share_registry, "load", lambda *_args, **_kw: None)
+    monkeypatch.setattr(vietnam, "compute", verify_inputs)
+    with pytest.raises(CheckedMetricsInputs):
+        vietnam.load("BID.VN", "2026-12-08", tmp_path)
+
+
 @pytest.mark.parametrize("scenario", ["verified", "preclose", "old_quote", "closed_market", "wrong_symbol", "wrong_day", "high_conflict"])
 def test_dnse_anchor_requires_todays_completed_session_and_matching_ohlc(scenario):
     from urllib.parse import parse_qs, urlsplit

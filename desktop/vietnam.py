@@ -39,7 +39,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 92
+VERSION = 93
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -889,11 +889,12 @@ def load(
             return scaled, basis
 
         price_basis = {}
-        if not prices_only and asof < price_observed_at.date().isoformat():
+        previous_session = prices[-1]["date"] < asof and exchange in {"HOSE", "HNX", "UPCOM"}
+        if not prices_only and (asof < price_observed_at.date().isoformat() or previous_session):
             prices, price_basis = anchor_completed_prices(prices)
             if price_basis["status"] == "unverified":
                 warnings.append(
-                    "Historical price anchor unavailable or inconsistent; the Vietcap scale "
+                    "Completed-session price anchor unavailable or inconsistent; the Vietcap scale "
                     "is retained and absolute levels may differ from actual traded prices."
                 )
         if price_reconciliations:
