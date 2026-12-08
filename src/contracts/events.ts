@@ -103,6 +103,8 @@ const usage = z.object({
   cacheReadTokens: z.number().int().nonnegative().optional(),
   /** Input tokens written to the provider's prompt cache, part of `inputTokens`. */
   cacheWriteTokens: z.number().int().nonnegative().optional(),
+  /** Model steps for which the transport supplied no token counts. */
+  unreportedRequests: z.number().int().nonnegative().optional(),
 });
 const errorInfo = z.object({
   kind: z.enum(ERROR_KINDS),
@@ -264,7 +266,7 @@ export type ErrorKind = ErrorInfo["kind"];
 export type DataErrorKind = (typeof DATA_ERROR_KINDS)[number];
 export type Question = Extract<Event, { type: "question.asked" }>["questions"][number];
 
-const BREAKDOWNS = ["reasoningTokens", "cacheReadTokens", "cacheWriteTokens"] as const;
+const BREAKDOWNS = ["reasoningTokens", "cacheReadTokens", "cacheWriteTokens", "unreportedRequests"] as const;
 
 /** Adds one model call's usage to a total; a breakdown appears once a call reports it. */
 export function addUsage(total: Usage, step: Usage | undefined): void {

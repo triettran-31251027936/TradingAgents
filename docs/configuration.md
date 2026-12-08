@@ -49,6 +49,16 @@ those disclosures unknown. The `news` tool serves the retained ticker-specific h
 excerpts, with the feed window and pagination status. Full articles, publisher classifications, and
 estimates are reported as unavailable.
 
+### Local Codex CLI for the desktop fork
+
+Select `--model codex-cli/<model>` for a local run. The CLI uses the existing Codex sign-in. Set
+`TRADINGAGENTS_CODEX_PYTHON` to the absolute path of the desktop engine's Python executable and
+`TRADINGAGENTS_CODEX_WORKER` to its `desktop/native_codex.py`. Use `--reasoning low`, `medium`,
+`high`, `xhigh`, `max`, or leave the provider default. Set `providers.codex-cli.contextWindow`
+in `config.json` to a value supported by the selected model. The BID smoke run used a budget of
+131,072 context tokens. The route records token counts when available.
+It does not support API sampling parameters or a provider-enforced output-token cap.
+
 | Environment variable                                                                              | Sets                                                                               |
 | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `TRADINGAGENTS_MODEL`                                                                             | the model, as `provider/id` (or the server's model, with `TRADINGAGENTS_BASE_URL`) |

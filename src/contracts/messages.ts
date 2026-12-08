@@ -424,6 +424,8 @@ event odds from Polymarket; the rest is not available.
   "app.worked": ({ durationMs }: { durationMs: number }) => `Worked for ${duration(durationMs)}`,
   "app.tokensIn": ({ count }: { count: number }) => `${tokens(count)} in`,
   "app.tokensOut": ({ count }: { count: number }) => `${tokens(count)} out`,
+  "app.usageMissing": ({ count }: { count: number }) =>
+    `token usage unavailable for ${count} request${count === 1 ? "" : "s"}`,
   "app.planCount": ({ done, total }: { done: number; total: number }) => `plan ${done}/${total}`,
   "app.planHeading": () => "Plan",
   "app.planDone": ({ done, total }: { done: number; total: number }) => `${done} of ${total} done`,
@@ -883,6 +885,7 @@ export const PROVIDER_LABELS = {
   deepseek: "DeepSeek",
   openrouter: "OpenRouter",
   "openai-compatible": "OpenAI-compatible server",
+  "codex-cli": "Codex CLI",
 } as const;
 
 /** How a stored key is named when asked for: its provider's name, or the model server's. */

@@ -107,6 +107,8 @@ export async function runHeadless(
           outputTokens: outcome.usage.outputTokens,
         });
         write(err, `${line}\n`);
+        if (outcome.usage.unreportedRequests)
+          write(err, `${message("app.usageMissing", { count: outcome.usage.unreportedRequests })}\n`);
       }
     }
     await Promise.all(pending);

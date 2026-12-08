@@ -82,6 +82,7 @@ type BlockBody =
       durationMs: number;
       inputTokens: number;
       outputTokens: number;
+      unreportedRequests?: number;
       plan?: { done: number; total: number };
     };
 
@@ -1104,6 +1105,7 @@ export function reduceTranscript(
           durationMs: event.durationMs,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
+          ...(event.usage.unreportedRequests ? { unreportedRequests: event.usage.unreportedRequests } : {}),
           ...plan,
         }),
         status: { ...status, usage: event.usage },

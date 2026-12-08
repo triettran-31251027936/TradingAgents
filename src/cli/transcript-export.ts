@@ -149,6 +149,9 @@ function section(block: Block): string | undefined {
         message("app.worked", { durationMs: block.durationMs }),
         message("app.tokensIn", { count: block.inputTokens }),
         message("app.tokensOut", { count: block.outputTokens }),
+        ...(block.unreportedRequests
+          ? [message("app.usageMissing", { count: block.unreportedRequests })]
+          : []),
         ...(block.plan ? [message("app.planCount", block.plan)] : []),
       ].join(", ")}_`;
   }

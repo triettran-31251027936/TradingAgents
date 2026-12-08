@@ -98,7 +98,7 @@ function isReady(facts: SetupFacts, provider: ProviderId): boolean {
  * those to connect ("Connect"); a first setup marks the one it recommends.
  */
 function providerOptions(facts: SetupFacts, setup: "first" | "login" | "model"): PickerOption[] {
-  return PROVIDER_IDS.map((provider) => {
+  return PROVIDER_IDS.filter((provider) => provider !== "codex-cli").map((provider) => {
     const note =
       setup === "model" && facts.current?.provider === provider
         ? message("setup.current")

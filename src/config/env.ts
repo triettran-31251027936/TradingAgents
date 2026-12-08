@@ -22,6 +22,8 @@ export const ENV = {
   /** Set to anything: no check for a newer release. */
   noUpdateCheck: envName("NO_UPDATE_CHECK"),
   vietnamSnapshot: envName("VN_SNAPSHOT"),
+  codexPython: envName("CODEX_PYTHON"),
+  codexWorker: envName("CODEX_WORKER"),
 } as const;
 
 /** Where each hosted provider's key is looked for in the environment, in order: the first set is used. */

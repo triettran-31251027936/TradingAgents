@@ -10,6 +10,7 @@
  */
 
 import { promises as fs } from "node:fs";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import {
   APP_NAME,
@@ -61,6 +62,7 @@ const providerFields: Record<ProviderId, Record<string, z.ZodType>> = {
   tauric: { contextWindow },
   chatgpt: { contextWindow },
   "openai-compatible": serverFields,
+  "codex-cli": { contextWindow },
   openai: { contextWindow },
   anthropic: { contextWindow },
   google: { contextWindow },
@@ -160,10 +162,10 @@ export async function loadSettings(
 
   // "provider-default" leaves it to the provider, over a level the file sets.
   const reasoningSetting = flags.reasoning ?? file.reasoning;
-  let reasoning: ReasoningLevel | undefined;
+  let reasoning: Exclude<ReasoningLevel, "provider-default"> | undefined;
   if (reasoningSetting !== undefined && reasoningSetting !== "provider-default") {
     if ((REASONING_LEVELS as readonly unknown[]).includes(reasoningSetting))
-      reasoning = reasoningSetting as ReasoningLevel;
+      reasoning = reasoningSetting as Exclude<ReasoningLevel, "provider-default">;
     else
       problems.push(
         message("config.badReasoning", {
@@ -211,6 +213,24 @@ export async function loadSettings(
       ...levels,
       ...(window ? { contextWindow: window } : {}),
     };
+  } else if (choice?.provider === "codex-cli") {
+    const python = fromEnv(ENV.codexPython);
+    const worker = fromEnv(ENV.codexWorker);
+    if (!python || !worker || !isAbsolute(python) || !isAbsolute(worker)) {
+      problems.push(`Codex CLI requires absolute paths in ${ENV.codexPython} and ${ENV.codexWorker}.`);
+    } else if (reasoning === "none" || reasoning === "minimal") {
+      problems.push("Codex CLI requires low, medium, high, xhigh, max or provider-default reasoning.");
+    } else {
+      const window = file.providers?.["codex-cli"]?.contextWindow;
+      model = {
+        provider: "codex-cli",
+        model: choice.model,
+        python,
+        worker,
+        ...(reasoning ? { reasoning } : {}),
+        ...(window ? { contextWindow: window } : {}),
+      };
+    }
   } else if (choice && (HOSTED_PROVIDERS as readonly string[]).includes(choice.provider)) {
     const provider = choice.provider as HostedProvider;
     const apiKey = hostedKeys[provider];

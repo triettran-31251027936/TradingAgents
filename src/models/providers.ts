@@ -5,11 +5,12 @@
  * finds a model's context window and samples. Everything else asks the registry for a route's
  * provider.
  */
-import type { ModelClient, ModelRoute, SamplingSettings } from "../contracts/index.js";
+import type { HostedProvider, ModelClient, ModelRoute, SamplingSettings } from "../contracts/index.js";
 import { REQUEST_MS } from "../contracts/limits.js";
 import { type CatalogProvider, modelInfo } from "./catalog.js";
 import { chatgptClient, chatgptReplayKey } from "./chatgpt.js";
 import { ChatGPTAuth } from "./chatgpt-auth.js";
+import { codexCLIClient, codexCLIReplayKey } from "./codex-cli.js";
 import { hostedClient, hostedReplayKey } from "./hosted.js";
 import { compatibleReplayKey, openAICompatibleClient, serverContextWindow } from "./openai-compatible.js";
 import { scrubbingSecrets } from "./scrub.js";
@@ -99,7 +100,16 @@ const openAICompatible: ProviderDefinition<Extract<ModelRoute, { provider: "open
   limits: () => ({}),
 };
 
-const hosted: ProviderDefinition<Extract<ModelRoute, { apiKey: string; provider: HostedProviderId }>> = {
+const codexCLI: ProviderDefinition<Extract<ModelRoute, { provider: "codex-cli" }>> = {
+  client: codexCLIClient,
+  replayKey: codexCLIReplayKey,
+  reportedWindow: async () => undefined,
+  windowFromPlan: false,
+  sampling: () => ({ thinking: {}, plain: {}, canSkipThinking: false }),
+  limits: () => ({}),
+};
+
+const hosted: ProviderDefinition<Extract<ModelRoute, { apiKey: string; provider: HostedProvider }>> = {
   client: (route, deps) =>
     hostedClient(route, {
       ...(deps.stallMs !== undefined ? { stallMs: deps.stallMs } : {}),
@@ -113,7 +123,6 @@ const hosted: ProviderDefinition<Extract<ModelRoute, { apiKey: string; provider:
   sampling: () => ({ thinking: {}, plain: {}, canSkipThinking: true }),
   limits: (route) => catalogLimits(route.provider, route.model),
 };
-type HostedProviderId = Exclude<ModelRoute["provider"], "chatgpt" | "openai-compatible">;
 
 /** The provider serving one route, its operations bound to that route. */
 type Provider = {
@@ -133,6 +142,8 @@ export function providerOf(route: ModelRoute): Provider {
   switch (route.provider) {
     case "chatgpt":
       return bound(chatgpt, route);
+    case "codex-cli":
+      return bound(codexCLI, route);
     case "openai-compatible":
       return bound(openAICompatible, route);
     default:
