@@ -38,10 +38,17 @@ export function deepSeekBudget({ maxRequests, maxOutputTokens }: Team["deepseek"
         requested++;
         remaining--;
         const final = remaining === 0 && request.toolChoice !== "none";
+        const cap = Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens);
+        const words = Math.max(1, Math.floor(cap / 8));
         for await (const part of client.stream(
           {
             ...request,
-            maxOutputTokens: Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens),
+            maxOutputTokens: cap,
+            system:
+              request.system +
+              "\n\n" +
+              `When you report, write at most ${words} words, including citations and material gaps. ` +
+              "Lead with your conclusion and include only decision-relevant evidence.",
             ...(final
               ? {
                   toolChoice: "none" as const,
@@ -50,7 +57,7 @@ export function deepSeekBudget({ maxRequests, maxOutputTokens }: Team["deepseek"
                     {
                       role: "user" as const,
                       text:
-                        "Write the finished specialist report now using the evidence already available. " +
+                        `Write the finished specialist report now in at most ${words} words using the evidence already available. ` +
                         "Cite the recorded evidence IDs and state material gaps. Do not request more data.",
                     },
                   ],

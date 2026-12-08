@@ -256,6 +256,7 @@ test("each DeepSeek specialist saves its last budgeted request for a report", as
     [undefined, undefined, "none", undefined, undefined, "none"],
   );
   assert.ok(seen.every((call) => call.maxOutputTokens === 2048));
-  assert.match(seen[2].messages.at(-1).text, /finished specialist report/);
+  assert.match(seen[2].messages.at(-1).text, /finished specialist report now in at most 256 words/);
+  assert.ok(seen.every((call) => call.system.includes("at most 256 words")));
   assert.equal(request.messages.length, 1);
 });
