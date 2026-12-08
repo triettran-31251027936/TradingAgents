@@ -1,9 +1,9 @@
 {
   "agents": {
-    "equity": {"model": "deepseek/deepseek-flash", "reasoning": "low"},
+    "equity": {"model": "deepseek/deepseek-flash", "reasoning": "none"},
     "macro": {"model": "codex-cli/gpt-6.1-sol", "reasoning": "low"},
     "quant": {"model": "codex-cli/gpt-6.1-sol", "reasoning": "low"},
-    "risk": {"model": "deepseek/deepseek-flash", "reasoning": "low"}
+    "risk": {"model": "deepseek/deepseek-flash", "reasoning": "none"}
   },
   "deepseek": {"maxRequests": 6, "maxOutputTokens": 2048}
 }

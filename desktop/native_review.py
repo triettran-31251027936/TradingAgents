@@ -164,8 +164,11 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
         f"Research {ticker} from the Vietnamese snapshot dated {day}. Collect its quote, statements, "
         "issuer disclosures, news and macro evidence using the available tools. If filings and corporate_actions "
         "are provided, cite indexed issuer pages and verify material ex-dates against the latest quote before "
-        "assessing technicals and risk. Distinguish record dates from ex-dates. Delegate once each to "
-        "equity, macro, quant and risk with relevant evidence IDs. Wait for all four completed reports. "
+        "assessing technicals and risk. Distinguish record dates from ex-dates. Use the available "
+        "Vietnam macro series by their IDs (for example, vn.cpi_yoy, vn.real_gdp_yoy and vn.iip_yoy). "
+        "Delegate once each to equity, macro, quant and risk. Keep each brief short and pass only "
+        "the relevant evidence IDs instead of copying entire tables. Ask for a concise report with "
+        "citations, one main conclusion and material limitations. Wait for all four completed reports. "
         "Synthesize in Vietnamese with citations and identify gaps. This is public research for a "
         "separate Portfolio Manager step. Do not propose or place an order."
     )
