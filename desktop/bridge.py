@@ -891,7 +891,10 @@ def dispatch(action, payload):
             from desktop.native_review import SPECIALISTS
 
             for role, label in SPECIALISTS.items():
-                if text := research.get("reports", {}).get(role, {}).get("report"):
+                row = research.get("reports", {}).get(role, {})
+                if text := row.get("report"):
+                    if row.get("finish") == "length":
+                        text = "> Báo cáo bị cắt ở giới hạn token. Kết luận có thể chưa đầy đủ.\n\n" + text
                     sections.append({
                         "name": label, "group": "TradingAgents v1.0.2",
                         "text": text, "html": markdown(text),

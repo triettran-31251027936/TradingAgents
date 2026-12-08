@@ -4,14 +4,12 @@ import json
 
 import pytest
 
-from desktop import native_review, odd_lot_quotes, practice, vietnam
+from desktop import bridge, native_review, odd_lot_quotes, practice, vietnam
 from desktop.runtime_models import TokenUsage
 from tests.test_desktop_bid_execution import set_clock, snapshot
 
 
 def test_desktop_analysis_dispatches_to_native_with_the_opt_in(monkeypatch):
-    from desktop import bridge
-
     opts = {"save": True, "html": False, "show": False}
     cfg = {"desktop_vietnam": {"enabled": True}}
     monkeypatch.setenv("TRADINGAGENTS_ANALYSIS_ENGINE", "native")
@@ -30,7 +28,7 @@ def test_desktop_analysis_dispatches_to_native_with_the_opt_in(monkeypatch):
     assert bridge.dispatch("analyze", {}) == {"rating": "Hold"}
 
 
-def stream(question, *, omit=None):
+def stream(question, *, omit=None, truncated=None):
     events = [
         ("turn.started", None, {"question": question}),
         ("agent.started", "t1.main", {"agent": "main"}),
@@ -45,6 +43,11 @@ def stream(question, *, omit=None):
                     {"agent": role, "provider": "codex-cli", "model": "fixture"},
                 ),
                 (
+                    "model.step.completed",
+                    key,
+                    {"finish": "length" if role == truncated else "stop"},
+                ),
+                (
                     "agent.capped" if role == omit else "agent.completed",
                     key,
                     {"report": f"{role} evidence for BID [e1]."},
@@ -54,6 +57,7 @@ def stream(question, *, omit=None):
     answer = "BID quote and risk synthesis [e1]."
     events.extend(
         [
+            ("model.step.completed", "t1.main", {"finish": "length" if truncated == "main" else "stop"}),
             ("agent.completed", "t1.main", {"report": answer}),
             (
                 "turn.completed",
@@ -143,10 +147,16 @@ def test_native_review_refuses_capped_handoffs_before_model():
 
 
 @pytest.mark.parametrize(
-    "quote_day,expected", [("2026-12-08", "PROPOSED"), ("2026-12-07", "BLOCKED")]
+    "quote_day,expected,truncated",
+    [
+        ("2026-12-08", "PROPOSED", None),
+        ("2026-12-07", "BLOCKED", None),
+        ("2026-12-08", "BLOCKED", "equity"),
+        ("2026-12-08", "BLOCKED", "main"),
+    ],
 )
 def test_native_bid_decision_uses_local_sizing_and_separate_approval(
-    tmp_path, monkeypatch, quote_day, expected
+    tmp_path, monkeypatch, quote_day, expected, truncated
 ):
     day = "2026-12-08"
     set_clock(monkeypatch, [day + "T16:20:00+07:00"])
@@ -155,6 +165,10 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
     original = store.snapshot()
     q = quantitative(day, quote_day, 25_000)
     assert vietnam.portfolio_buy_coverage(q)["meets_minimum"]
+
+    incomplete_role = (
+        "TradingAgents Synthesis" if truncated == "main" else native_review.SPECIALISTS.get(truncated)
+    )
 
     class FixtureModel:
         def with_structured_output(self, schema, **_):
@@ -168,6 +182,10 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
             assert "risk evidence for BID" in user.content
             assert "equity evidence for BID" in user.content
             assert str(original["cash"]) not in user.content
+            if incomplete_role:
+                assert f'"{incomplete_role}": "output_token_limit"' in user.content
+            else:
+                assert '"incomplete_reports": {}' in user.content
             return native_review.NativeTradeSignal(
                 rating="Overweight",
                 executive_summary="Fixture",
@@ -183,13 +201,14 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
     report.mkdir()
     cfg = {
         "data_cache_dir": str(tmp_path / "cache"),
+        "results_dir": str(tmp_path),
         "output_language": "Vietnamese",
         "desktop_usage": {"cache_enabled": False},
     }
     result = native_review.publish(
         report,
         q,
-        native_review.read_research(stream("BID"), "BID"),
+        native_review.read_research(stream("BID", truncated=truncated), "BID"),
         cfg,
         model=FixtureModel(),
         spec={"provider": "codex_cli", "model": "fixture"},
@@ -216,6 +235,17 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
         with pytest.raises(ValueError, match="(?i)xác nhận"):
             store.approve(proposal["id"], proposal["preview_hash"], {})
         assert store.snapshot()["orders"][0]["approved_at"] is None
+    elif incomplete_role:
+        assert result["report_quality"]["incomplete_roles"] == {incomplete_role: "output_token_limit"}
+        assert result["report_quality"]["required_outputs_complete"] is False
+        assert incomplete_role in result["paper_proposal"]["reason"]
+        assert incomplete_role in (report / "complete_report.md").read_text()
+        assert not after["orders"]
+        if truncated == "equity":
+            monkeypatch.setattr(bridge, "config", lambda: cfg)
+            payload = bridge.dispatch("report", {"id": "report/complete_report.md"})
+            section = next(part for part in payload["sections"] if part["name"] == incomplete_role)
+            assert "Báo cáo bị cắt ở giới hạn token" in section["html"]
     else:
         assert "không hưởng quyền" in result["paper_proposal"]["reason"]
         assert not after["orders"]

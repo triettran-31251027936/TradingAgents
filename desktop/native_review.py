@@ -92,7 +92,7 @@ def read_research(lines, question):
     """Read exactly one completed native turn, rejecting gaps and capped research."""
     session = turn = main = completed = final_report = None
     previous = -1
-    runs, reports = {}, {}
+    runs, reports, finishes = {}, {}, {}
     for line in lines:
         envelope = json.loads(line)
         seq = envelope["seq"]
@@ -120,10 +120,14 @@ def read_research(lines, question):
                     "provider": event.get("provider"),
                     "model": event.get("model"),
                 }
+        elif kind == "model.step.completed" and (identity == main or identity in runs):
+            finishes[identity] = event["finish"]
         elif kind == "agent.completed" and identity in runs:
             report = event["report"].strip()
             if report:
-                reports[runs[identity]["role"]] = {**runs[identity], "report": report}
+                reports[runs[identity]["role"]] = {
+                    **runs[identity], "report": report, "finish": finishes.get(identity),
+                }
         elif kind == "agent.completed" and identity == main:
             final_report = event["report"].strip()
         elif kind == "turn.completed":
@@ -146,6 +150,7 @@ def read_research(lines, question):
         "turn": turn,
         "reports": reports,
         "answer": final_report,
+        "synthesis_finish": finishes.get(main),
         "sources": completed["sources"],
         "usage": completed["usage"],
     }
@@ -271,9 +276,16 @@ def execution_intent(signal, quant, book):
 def review(quant, research, cfg, *, model, spec, book=None, emit=None):
     """Use the canonical desktop evidence and the upstream manager's prompt."""
     reports = research["reports"]
+    incomplete = {
+        SPECIALISTS[key]: "output_token_limit"
+        for key, row in reports.items() if row.get("finish") == "length"
+    }
+    if research.get("synthesis_finish") == "length":
+        incomplete["TradingAgents Synthesis"] = "output_token_limit"
     supplied = {
         "research_synthesis": research["answer"],
         "research_sources": research["sources"],
+        "incomplete_reports": incomplete,
         **{SPECIALISTS[key]: value["report"] for key, value in reports.items()},
     }
     instrument = build_instrument_context(
@@ -292,13 +304,16 @@ def review(quant, research, cfg, *, model, spec, book=None, emit=None):
         "risk_debate_state": {"history": json.dumps(supplied, ensure_ascii=False)},
     }
     runtime = Runtime(cfg, quant=quant, emit=emit, include_sizing=False)
+    runtime.incomplete_roles.update(incomplete)
     router = RoleModel(model, {}, forced_role=ROLE, runtime=runtime, specs={ROLE: spec})
     with run_config(cfg):
         signal = router.with_structured_output(NativeTradeSignal).invoke(
             portfolio_manager_prompt(state)
             + "\nTreat the JSON reports as research evidence. Choose a separate paper-trade direction, "
             "allocation fraction and a VND limit. The position and cash are checked locally. "
-            "Do not assume any holdings or account balance.",
+            "Do not assume any holdings or account balance. If incomplete_reports identifies an output cut "
+            "off by its token limit, use only the evidence that is present and disclose the gap. "
+            "Treat a trade direction based on this research as provisional.",
         )
     signal = NativeTradeSignal.model_validate(signal)
     decision = ExecutablePortfolioDecision(
