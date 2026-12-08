@@ -30,6 +30,8 @@ import { compsTool, dcfTool } from "./valuation.js";
 type DataToolEntry = {
   name: string;
   capability: Capability;
+  /** A partial provider must serve at least one of these methods. */
+  anyMethod?: readonly string[];
   make(data: Capabilities, clock: Clock): Tool;
 };
 
@@ -45,9 +47,14 @@ export const DATA_TOOLS: readonly DataToolEntry[] = [
   { name: "filings", capability: "filings", make: (data) => filingsTool(data.filings) },
   { name: "filing_section", capability: "filings", make: (data) => filingSectionTool(data.filings) },
   { name: "news", capability: "news", make: (data) => newsTool(data.news) },
-  { name: "article", capability: "news", make: (data) => articleTool(data.news) },
+  { name: "article", capability: "news", anyMethod: ["article"], make: (data) => articleTool(data.news) },
   { name: "profile", capability: "profiles", make: (data) => profileTool(data.profiles) },
-  { name: "estimates", capability: "profiles", make: (data) => estimatesTool(data.profiles) },
+  {
+    name: "estimates",
+    capability: "profiles",
+    anyMethod: ["analyst", "calendar"],
+    make: (data) => estimatesTool(data.profiles),
+  },
   { name: "comps", capability: "profiles", make: (data) => compsTool(data.profiles) },
   { name: "ownership", capability: "ownership", make: (data) => ownershipTool(data.ownership) },
   {

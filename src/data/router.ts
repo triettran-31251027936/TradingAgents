@@ -58,6 +58,7 @@ type Routed = {
   capabilities: Capabilities;
   /** The capabilities some configured provider serves. */
   available: ReadonlySet<Capability>;
+  offersMethod(capability: Capability, method: string): boolean;
 };
 
 type Method = (...args: unknown[]) => Promise<unknown>;
@@ -74,6 +75,7 @@ export type KeyFix = { app: string; capabilities: ReadonlySet<Capability> };
 
 export function route(providers: Providers, { keyFix }: { keyFix?: KeyFix } = {}): Routed {
   const available = new Set<Capability>();
+  const methods = new Map<Capability, Set<string>>();
   const capabilities: Partial<Record<Capability, unknown>> = {};
   for (const capability of Object.keys(ROUTES) as Capability[]) {
     const chain: Link[] = ROUTES[capability].flatMap((name) => {
@@ -89,10 +91,17 @@ export function route(providers: Providers, { keyFix }: { keyFix?: KeyFix } = {}
           ]
         : [];
     });
-    if (chain.length) available.add(capability);
+    if (chain.length) {
+      available.add(capability);
+      methods.set(capability, new Set(chain.flatMap(({ implementation }) => Object.keys(implementation))));
+    }
     capabilities[capability] = chained(capability, chain, keyFix);
   }
-  return { capabilities: capabilities as Capabilities, available };
+  return {
+    capabilities: capabilities as Capabilities,
+    available,
+    offersMethod: (capability, method) => methods.get(capability)?.has(method) ?? false,
+  };
 }
 
 /** The capability's methods, each tried along the chain. */

@@ -153,6 +153,7 @@ const eventSchemas = [
     label: z.string().optional(),
     tier: z.enum(["deep", "quick"]),
     model: z.string(),
+    provider: z.string().optional(),
     /** The main agent's call that started it (its run_agent call), so the call's row is the agent's. */
     call: z.string().optional(),
   }),

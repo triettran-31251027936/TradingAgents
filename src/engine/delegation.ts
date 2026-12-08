@@ -24,6 +24,7 @@ import {
   type Message,
   type ModelClient,
   message,
+  type ProviderId,
 } from "../contracts/index.js";
 import type { Limits } from "../contracts/limits.js";
 import { CALLS, questionReserve } from "../contracts/limits.js";
@@ -50,12 +51,23 @@ export type RunRecord = {
   messages: Message[];
 };
 
+export type SpecialistModel = {
+  client: ModelClient;
+  provider: ProviderId;
+  spec: Pick<
+    AgentSpec,
+    "sampling" | "hurriedSampling" | "contextWindow" | "inputLimit" | "maxOutputTokens" | "finalOutputTokens"
+  >;
+};
+
 type TurnRuntimeOptions = {
   session: string;
   turn: string;
   /** The main agent's run id: the parent of every sub-agent run. */
   main: string;
   client: ModelClient;
+  provider?: ProviderId;
+  specialists?: ReadonlyMap<string, SpecialistModel>;
   /** The data tools; the turn wraps those that fetch (kind data) in its shared call limit. */
   data: readonly Tool[];
   /** Tools every agent has (compute and the evidence tool), outside the call limit. */
@@ -193,13 +205,17 @@ export class TurnRuntime {
         }
         const given = this.given(evidence, context);
         const run = `${this.options.turn}.${agentFile.name}.${++this.started}`;
-        const { client, main, emit } = this.options;
+        const { main, emit } = this.options;
+        const assigned = this.options.specialists?.get(agent);
+        const client = assigned?.client ?? this.options.client;
+        const provider = assigned?.provider ?? this.options.provider;
         emit(run, main, {
           type: "agent.started",
           agent: agentFile.name,
           label: agentFile.label,
           tier: agentFile.tier,
           model: client.model,
+          ...(provider ? { provider } : {}),
           ...(context.call ? { call: context.call } : {}),
         });
         const child: AgentSpec = {
@@ -215,7 +231,7 @@ export class TurnRuntime {
           caps: this.capsFor(agentFile),
           maxOutputTokens: this.options.limits.output.stepTokens,
           finalOutputTokens: this.options.limits.output.finalTokens,
-          ...this.options.model,
+          ...(assigned?.spec ?? this.options.model),
         };
         const registry = new ToolRegistry([
           ...this.dataTools.filter((tool) => agentFile.tools.includes(tool.name)),

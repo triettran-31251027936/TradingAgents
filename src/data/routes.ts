@@ -19,7 +19,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } 
   ownership: ["vietnam", "tauric"],
   corporateActions: ["tauric"],
   technicals: ["tauric"],
-  macroSeries: ["tauric"],
+  macroSeries: ["vietnam", "tauric"],
   instruments: ["tauric"],
   syntheses: ["tauric"],
   crossSections: ["tauric"],

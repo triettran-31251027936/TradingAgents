@@ -49,6 +49,10 @@ those disclosures unknown. The `news` tool serves the retained ticker-specific h
 excerpts, with the feed window and pagination status. Full articles, publisher classifications, and
 estimates are reported as unavailable.
 
+The `macro_series` tool reads retained Vietnamese macro series such as `vn.cpi_yoy` and
+`vn.real_gdp`. Its results distinguish official dated releases from series retained in the
+archive without original release timestamps.
+
 ### Local Codex CLI for the desktop fork
 
 Select `--model codex-cli/<model>` for a local run. The CLI uses the existing Codex sign-in. Set
@@ -58,6 +62,35 @@ Select `--model codex-cli/<model>` for a local run. The CLI uses the existing Co
 in `config.json` to a value supported by the selected model. The BID smoke run used a budget of
 131,072 context tokens. The route records token counts when available.
 It does not support API sampling parameters or a provider-enforced output-token cap.
+
+### Codex–DeepSeek specialists
+
+For a headless question, set `TRADINGAGENTS_TEAM` to the path of a local JSON profile. Select the
+main model with `--model codex-cli/<model>`. Save the DeepSeek credential through the existing
+credential command or environment variable. The team profile contains model names and limits.
+
+```json
+{
+  "agents": {
+    "equity": { "model": "deepseek/deepseek-flash", "reasoning": "low" },
+    "risk": { "model": "deepseek/deepseek-flash", "reasoning": "low" },
+    "macro": { "model": "codex-cli/gpt-6.1-sol", "reasoning": "low" },
+    "quant": { "model": "codex-cli/gpt-6.1-sol", "reasoning": "low" }
+  },
+  "deepseek": { "maxRequests": 6, "maxOutputTokens": 2048 }
+}
+```
+
+The main agent delegates through the native `run_agent` tool. Its specialists can read cited
+records passed with their briefs. DeepSeek specialists share the request limit for each question.
+Failed requests count against the limit. The output cap applies to each DeepSeek request and
+does not set a dollar budget. Run events identify the provider and model actually selected for
+each role.
+
+With `TRADINGAGENTS_VN_SNAPSHOT`, built-in specialists can work with the tools that have archived
+data. Their prompts list the unavailable tools. A role name in the profile identifies a research
+discipline and does not imply data coverage. Sessions using a team profile stay local and are
+scoped to that profile.
 
 | Environment variable                                                                              | Sets                                                                               |
 | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

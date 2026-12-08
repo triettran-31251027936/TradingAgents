@@ -24,6 +24,7 @@ export const ENV = {
   vietnamSnapshot: envName("VN_SNAPSHOT"),
   codexPython: envName("CODEX_PYTHON"),
   codexWorker: envName("CODEX_WORKER"),
+  team: envName("TEAM"),
 } as const;
 
 /** Where each hosted provider's key is looked for in the environment, in order: the first set is used. */

@@ -12,6 +12,36 @@ import { fileURLToPath } from "node:url";
 import { vietnamSnapshot } from "../dist/data/vietnam/provider.js";
 
 const date = "2026-12-04";
+const official = "https://www.nso.gov.vn/fixture-cpi";
+const macro = () => ({
+  asof: date,
+  series: {
+    vn_cpi_yoy: {
+      title: "Vietnam CPI change",
+      unit: "percent",
+      frequency: "M",
+      status: "available",
+      source_url: official,
+      source_basis: "verified_official_release",
+      observations: [
+        { period: "2026-09", period_end: "2026-09-30", value: 3.12, published: "2026-10-04" },
+        { period: "2026-10", period_end: "2026-10-31", value: 3.14, published: "2026-12-03T02:00:43+00:00" },
+        { period: "2026-11", period_end: "2026-11-30", value: 99, published: "2026-12-04T17:30:00Z" },
+      ],
+    },
+    vn_real_gdp: {
+      title: "Vietnam real GDP, quarterly",
+      unit: "VND at 2020 prices",
+      frequency: "Q",
+      status: "partial",
+      source_url: "https://nsdp.nso.gov.vn/fixture",
+      source_basis: "observed_by_analysis_date",
+      first_observed_at: "2026-12-04T08:30:00+07:00",
+      observations: [{ period: "2026-Q2", period_end: "2026-06-30", value: 123456 }],
+      withheld_observations: [{ period: "2026-Q3", reason: "Unverified price basis" }],
+    },
+  },
+});
 const news = () => [
   {
     id: 1234,
@@ -106,6 +136,7 @@ const snapshot = () => ({
   sources: [{ name: "income", url: "https://iq.vietcap.com.vn/statements/income" }],
   insider_dealings: insider(),
   share_registry: { ticker: "BID.VN", status: "available", source_url: registryUrl },
+  domestic_macro: macro(),
   news: news(),
   news_coverage: {
     status: "available",
@@ -238,7 +269,25 @@ test("headline sample preserves time boundaries, coverage and provenance without
   assert.equal(vietnamSnapshot(fixture).provider.capabilities.news, undefined);
 });
 
-test("original headless CLI returns BID price, BCTC, news and insider citations through its own tools", async () => {
+test("macro distinguishes published observations, retained data and withheld periods", async () => {
+  const feed = vietnamSnapshot(snapshot()).provider.capabilities.macroSeries;
+  assert.equal((await feed.search("CPI"))[0].key, "vn.cpi_yoy");
+  const page = await feed.observations("vn.cpi_yoy", { limit: 1 });
+  assert.equal(page.observations[0].period.start, "2026-10-01");
+  assert.equal(page.observations[0].known_from, "2026-12-03");
+  assert.equal(page.observations[0].evidence, official);
+  assert.equal(
+    (await feed.observations("vn.cpi_yoy", { limit: 1, end: page.coverage.continue_end })).observations[0]
+      .period.label,
+    "2026-09",
+  );
+  const gdp = await feed.observations("vn.real_gdp", { limit: 1 });
+  assert.equal(gdp.observations[0].known_from, null);
+  assert.match(gdp.observations[0].evidence, /original release date unverified/);
+  assert.equal(gdp.coverage.missing[0].period.label, "2026-Q3");
+});
+
+test("original headless CLI returns BID price, BCTC, news, insider and macro citations", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-vietnam-smoke-"));
   const file = join(dir, "snapshot.json");
   const second = join(dir, "other-snapshot.json");
@@ -259,7 +308,7 @@ test("original headless CLI returns BID price, BCTC, news and insider citations 
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5].",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6].",
         }
       : {
           role: "assistant",
@@ -269,6 +318,7 @@ test("original headless CLI returns BID price, BCTC, news and insider citations 
             call(2, "profile", { symbol: "BID.VN" }),
             call(3, "ownership", { symbol: "BID.VN" }),
             call(4, "news", { symbol: "BID.VN", since: "2026-11-27", until: date }),
+            call(5, "macro_series", { series: "vn.cpi_yoy", periods: 2 }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -316,6 +366,7 @@ test("original headless CLI returns BID price, BCTC, news and insider citations 
       .map((line) => JSON.parse(line).event);
     const completed = events.find(({ type }) => type === "turn.completed");
     assert.deepEqual(completed.sources.map(({ tool }) => tool).sort(), [
+      "macro_series",
       "news",
       "ownership",
       "price_history",
@@ -333,6 +384,7 @@ test("original headless CLI returns BID price, BCTC, news and insider citations 
     assert.match(context, /latest verified issuer governance period .* ends on 2026-06-30/);
     assert.match(context, /Retained issuer headline and excerpt sample/);
     assert.match(context, /BID announces stock dividend/);
+    assert.match(context, /3\.14.*known from 2026-12-03/);
     const archives = join(dir, "vietnam-snapshots");
     const [scope] = await readdir(archives);
     const bySession = await readdir(join(archives, scope, "sessions"));

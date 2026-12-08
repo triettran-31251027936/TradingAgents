@@ -9,6 +9,7 @@ import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement 
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
 import { bidNoticeSample } from "./insider.js";
+import { archivedMacro } from "./macro.js";
 import { archivedNews } from "./news.js";
 
 const SOURCE = "Vietcap public data, Trading Agents Vietnam archive";
@@ -51,10 +52,11 @@ const SNAPSHOT = z.object({
   price_basis: z.object({ description: z.string().max(4000).optional() }),
   statements: z.object({ income: STATEMENT, balance: STATEMENT, cash: STATEMENT }),
   sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
-  insider_dealings: z.unknown(),
-  share_registry: z.unknown(),
-  news: z.unknown(),
-  news_coverage: z.unknown(),
+  insider_dealings: z.unknown().optional(),
+  share_registry: z.unknown().optional(),
+  news: z.unknown().optional(),
+  news_coverage: z.unknown().optional(),
+  domestic_macro: z.unknown().optional(),
   metrics: z
     .object({
       market_cap_at_canonical_close: METRIC.optional(),
@@ -265,6 +267,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     if (instrumentFor(symbol).instrument !== security)
       fail("no_data", "An index has no issuer headline sample.");
   });
+  const macroSeries = archivedMacro(snapshot.domestic_macro, asof);
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
@@ -288,6 +291,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
         dailyPair: async (symbols, window) => [daily(symbols[0], window), daily(symbols[1], window)],
       },
       ...(news ? { news } : {}),
+      ...(macroSeries ? { macroSeries } : {}),
       profiles: {
         async profile(symbol) {
           if (instrumentFor(symbol).instrument !== security)

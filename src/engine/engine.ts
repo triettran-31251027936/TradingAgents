@@ -35,13 +35,15 @@ import { citationsOf, type EvidenceRecord, EvidenceStore } from "../tools/eviden
 import { type Tool, ToolRegistry } from "../tools/index.js";
 import { calendarContext } from "./calendar.js";
 import { compact, compactionPlan, turnsOf } from "./compaction.js";
-import { type RunRecord, type Skill, TurnRuntime } from "./delegation.js";
+import { type RunRecord, type Skill, type SpecialistModel, TurnRuntime } from "./delegation.js";
 import type { Memory } from "./memory.js";
 
 export type EngineOptions = {
   client: ModelClient;
   /** The model's route as a session remembers it. */
   route?: RouteName;
+  /** Fresh per-turn specialist clients, sharing any per-question provider budget. */
+  specialists?: () => ReadonlyMap<string, SpecialistModel>;
   /** Whether a call for data no source here serves brings the one-time sign-up nudge (true unless set). */
   signUpNudge?: boolean;
   registry: ToolRegistry;
@@ -277,7 +279,14 @@ export class Engine {
       if (this.options.restore) emitTurn({ type: "session.resumed", fromSeq: this.options.restore.seq });
     }
     emitTurn({ type: "turn.started", question, mode });
-    emitRun({ type: "agent.started", agent: main.name, tier: "deep", model: client.model });
+    const provider = this.options.route?.provider;
+    emitRun({
+      type: "agent.started",
+      agent: main.name,
+      tier: "deep",
+      model: client.model,
+      ...(provider ? { provider } : {}),
+    });
 
     // The main agent reads the turn's dates from its context rather than working out weekdays itself.
     const calendar = calendarContext(this.options.now?.() ?? new Date());
@@ -286,6 +295,8 @@ export class Engine {
       turn,
       main: run,
       client,
+      ...(provider ? { provider } : {}),
+      ...(this.options.specialists ? { specialists: this.options.specialists() } : {}),
       data: registry.list(),
       core: this.options.core ?? [],
       evidence: this.evidence,

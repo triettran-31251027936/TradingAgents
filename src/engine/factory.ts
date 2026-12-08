@@ -30,9 +30,11 @@ import { tauricProvider } from "../data/tauric/provider.js";
 import { yahooProvider } from "../data/yahoo/provider.js";
 import { ChatGPTAuth } from "../models/chatgpt-auth.js";
 import { type ProviderDeps, providerOf } from "../models/providers.js";
-import { computeTools, dataTools } from "../tools/catalog.js";
+import { deepSeekBudget, type Team } from "../models/team.js";
+import { computeTools, DATA_TOOLS, dataTools } from "../tools/catalog.js";
 import type { EvidenceStore } from "../tools/evidence-store.js";
 import { evidenceTool, ToolRegistry } from "../tools/index.js";
+import type { SpecialistModel } from "./delegation.js";
 import { Engine, type RestoredState } from "./engine.js";
 import { Memory } from "./memory.js";
 import type { ClosesSource } from "./settlement.js";
@@ -66,6 +68,10 @@ type EngineSettings = {
   evidence?: EvidenceStore;
   /** The agents and skills to offer; the built-in ones when unset. */
   catalog?: Catalog;
+  /** Explicit per-role local model assignments. */
+  team?: Team;
+  /** A dated archive can supply some tools of a built-in agent, with its gaps reported. */
+  partialArchiveAgents?: boolean;
   /** Whether a person is there to answer the main agent's questions (the terminal UI). */
   asks?: boolean;
 };
@@ -132,6 +138,8 @@ function offeredSkills<S extends { source: string }>(
 }
 
 export function createEngine(settings: EngineSettings): Engine {
+  if (settings.team && settings.model.provider !== "codex-cli")
+    throw new Error("The Codex–DeepSeek team uses Codex CLI as its main model.");
   // No step asks for more output than the model can write.
   const given = settings.limits ?? DEFAULT_LIMITS;
   // The model's own limits, when the caller resolved none: what its provider knows (the catalog).
@@ -149,12 +157,13 @@ export function createEngine(settings: EngineSettings): Engine {
         };
   const { model } = settings;
   const provider = providerOf(model);
-  const client = provider.client({
+  const deps: ProviderDeps = {
     stallMs: limits.modelStallMs,
     ...(settings.chatgptAuthPath ? { chatgptAuthPath: settings.chatgptAuthPath } : {}),
     ...(settings.fetch ? { fetch: settings.fetch } : {}),
     ...(settings.secrets ? { secrets: settings.secrets } : {}),
-  });
+  };
+  const client = provider.client(deps);
   const { sampling } = provider;
 
   const clock: Clock = () => settings.today ?? new Date();
@@ -171,17 +180,26 @@ export function createEngine(settings: EngineSettings): Engine {
             ),
           ),
         };
-  const { capabilities: data, available: served } = route(
-    settings.providers ?? dataProviders(settings, clock),
-    {
-      ...(keyFix ? { keyFix } : {}),
-    },
-  );
+  const {
+    capabilities: data,
+    available: served,
+    offersMethod,
+  } = route(settings.providers ?? dataProviders(settings, clock), {
+    ...(keyFix ? { keyFix } : {}),
+  });
   const offered = dataTools(data, clock);
   // Every tool is offered; one whose data no source here serves says so when called, and the
   // session shows the sign-up nudge then (once).
-  const tools = offered.map(([, tool]) => tool);
-  const capabilityOf = new Map(offered.map(([capability, tool]) => [tool.name, capability]));
+  const unsupported = new Set(
+    DATA_TOOLS.filter(
+      ({ capability, anyMethod }) =>
+        !served.has(capability) ||
+        (anyMethod && !anyMethod.some((method) => offersMethod(capability, method))),
+    ).map(({ name }) => name),
+  );
+  const tools = offered
+    .map(([, tool]) => tool)
+    .filter(({ name }) => !settings.partialArchiveAgents || !unsupported.has(name));
   const hasMarketData = served.has("priceHistory");
   const missing = [...new Set(offered.map(([capability]) => capability))].filter((c) => !served.has(c));
   const registry = new ToolRegistry(tools);
@@ -210,23 +228,66 @@ export function createEngine(settings: EngineSettings): Engine {
     ...(modelLimits.input ? { inputLimit: modelLimits.input } : {}),
   };
   // An agent is offered only when every data tool it names has a source here (a pattern, at least one).
-  const available = tools
-    .map((tool) => tool.name)
-    .filter((name) => {
-      const capability = capabilityOf.get(name);
-      return capability === undefined || served.has(capability);
-    });
+  const available = tools.map((tool) => tool.name).filter((name) => !unsupported.has(name));
   const catalog = settings.catalog ?? builtinCatalog();
   const agents = catalog.agents.flatMap((spec) => {
     const matched = matchTools(spec.tools, available);
-    return matched.missing.length
-      ? []
-      : [{ ...spec, tools: matched.tools, prompt: withSkills(spec, catalog.skills) }];
+    const { missing, tools: matchedTools } = matched;
+    if (missing.length && !(settings.partialArchiveAgents && spec.source === BUILT_IN && matchedTools.length))
+      return [];
+    const scope = missing.length
+      ? `\n\nThe dated archive cannot supply these tools: ${missing.join(", ")}. State the gaps that affect your brief. Use only available tools and supplied evidence.`
+      : "";
+    return [{ ...spec, tools: matchedTools, prompt: withSkills(spec, catalog.skills) + scope }];
   });
+  const team = settings.team;
+  const specialists =
+    team &&
+    new Map(
+      [...team.routes].map(([name, route]): [string, SpecialistModel] => {
+        if (!agents.some((agent) => agent.name === name))
+          throw new Error(`Team agent ${name} is unavailable for the configured data sources.`);
+        const provider = providerOf(route);
+        const output = Math.min(
+          provider.limits.output ?? Infinity,
+          route.provider === "deepseek" ? team.deepseek.maxOutputTokens : Infinity,
+        );
+        return [
+          name,
+          {
+            client: provider.client(deps),
+            provider: route.provider,
+            spec: {
+              sampling: { ...provider.sampling.thinking, thinking: true },
+              ...(provider.sampling.canSkipThinking
+                ? { hurriedSampling: { ...provider.sampling.plain, thinking: false } }
+                : {}),
+              contextWindow: route.contextWindow ?? MODEL.fallbackContextWindow,
+              ...(provider.limits.input ? { inputLimit: provider.limits.input } : {}),
+              maxOutputTokens: Math.min(given.output.stepTokens, output),
+              finalOutputTokens: Math.min(given.output.finalTokens, output),
+            },
+          },
+        ];
+      }),
+    );
   const skills = offeredSkills(agents, catalog.skills);
   return new Engine({
     client,
     route: routeOf(model),
+    ...(team && specialists
+      ? {
+          specialists: () => {
+            const budget = deepSeekBudget(team.deepseek);
+            return new Map(
+              [...specialists].map(([name, model]) => [
+                name,
+                model.provider === "deepseek" ? { ...model, client: budget(model.client) } : model,
+              ]),
+            );
+          },
+        }
+      : {}),
     signUpNudge: Boolean(keyFix),
     registry,
     core: (() => {

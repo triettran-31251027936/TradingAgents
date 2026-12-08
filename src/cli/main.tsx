@@ -6,6 +6,7 @@
  * a question needs a configured model. Only the interactive session mounts the terminal UI.
  */
 import { join } from "node:path";
+import { builtinCatalog } from "../agents/catalog.js";
 import {
   ENV,
   limitFlags,
@@ -15,6 +16,7 @@ import {
   resolvePaths,
   type Settings,
 } from "../config/index.js";
+import { readTeam, resolveTeam } from "../config/team.js";
 import {
   APP_NAME,
   APP_TITLE,
@@ -126,13 +128,21 @@ async function main(argv: string[]): Promise<number> {
   }
   const headless = values.prompt !== undefined;
   const archivePath = process.env[ENV.vietnamSnapshot];
-  if (archivePath && !headless) {
-    toErr(`${ENV.vietnamSnapshot} requires a headless question (-p).\n`);
+  const teamPath = process.env[ENV.team];
+  if ((archivePath || teamPath) && !headless) {
+    toErr(`${archivePath ? ENV.vietnamSnapshot : ENV.team} requires a headless question (-p).\n`);
     return EXIT_USAGE;
   }
   const archive = archivePath ? await loadVietnamSnapshot(archivePath) : undefined;
+  const plan = teamPath
+    ? await readTeam(
+        teamPath,
+        (catalog ?? builtinCatalog()).agents.map(({ name }) => name),
+      )
+    : undefined;
   // Only a session built with the exact same file may resume against this archive.
-  const sessionHome = archive ? join(paths.home, "vietnam-snapshots", archive.fileDigest) : paths.home;
+  const dataHome = archive ? join(paths.home, "vietnam-snapshots", archive.fileDigest) : paths.home;
+  const sessionHome = plan ? join(dataHome, "teams", plan.signature) : dataHome;
   if (!headless && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     toErr(`${message("cli.needsTerminal", { app: APP_NAME })}\n`);
     return EXIT_USAGE;
@@ -195,6 +205,9 @@ async function main(argv: string[]): Promise<number> {
     toErr(setupHelp());
     return EXIT_USAGE;
   }
+  const team = plan
+    ? await resolveTeam(plan, process.env, paths, async (model) => (await resolveContextWindow(model)).window)
+    : undefined;
 
   // A newer release is told from what an earlier start found; the look itself runs in the background. A
   // copy that can be updated from here is asked whether to update now; any other is told in the news line.
@@ -275,10 +288,12 @@ async function main(argv: string[]): Promise<number> {
           ...(context.output ? { output: context.output } : {}),
         },
         dataDir: sessionHome,
+        ...(team ? { team } : {}),
         ...(archive
           ? {
               providers: { vietnam: archive.provider },
               today: new Date(`${archive.asof}T12:00:00+07:00`),
+              ...(team ? { partialArchiveAgents: true } : {}),
             }
           : {}),
         chatgptAuthPath: paths.chatgptAuth,
@@ -289,7 +304,8 @@ async function main(argv: string[]): Promise<number> {
         ...init,
       });
     // Sessions are copied to Tauric only when sync is on, and never without a Tauric key.
-    const sync = !archive && chosen.sync && chosen.tauricKey ? syncTo(chosen.tauricKey, model) : undefined;
+    const sync =
+      !archive && !team && chosen.sync && chosen.tauricKey ? syncTo(chosen.tauricKey, model) : undefined;
     return { model, context, build, sync };
   };
   const first = await runOn({ ...settings, model: settings.model });
