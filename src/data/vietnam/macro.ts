@@ -27,7 +27,117 @@ const SERIES = z.object({
   observations: z.array(z.unknown()),
   withheld_observations: z.array(z.object({ period: z.string(), reason: z.string() })).default([]),
 });
-const SOURCE = "Vietnam archive official macro series";
+const SOURCE = "Vietnam archive macro observations";
+const MONETARY = {
+  vn_credit_stock: { label: "Vietnam banking system credit outstanding", unit: "VND" },
+  vn_credit_ytd: { label: "Vietnam banking system credit growth since previous year-end", unit: "fraction" },
+  vn_credit_yoy: { label: "Vietnam banking system credit growth year over year", unit: "fraction" },
+  vn_new_deposit_rate: {
+    label: "Vietnam average interest rate on new deposit transactions (annualized)",
+    unit: "fraction/year",
+  },
+} as const;
+const SHA256 = z.string().regex(/^[a-f0-9]{64}$/);
+const BRIEFING_METRIC = z.object({
+  value: z.number(),
+  unit: z.string(),
+  asof: DAY,
+  published: DAY,
+  observed_at: STAMP,
+  status: z.literal("available"),
+  source: z.url(),
+  source_sha256: SHA256,
+  corroborating_source: z.url().optional(),
+  corroborating_sha256: SHA256.optional(),
+});
+const BRIEFINGS = z.object({
+  asof: DAY,
+  releases: z.array(z.object({ metrics: z.record(z.string(), z.unknown()) })).max(100),
+});
+type ArchivedSeries = {
+  meta: SeriesMeta;
+  observations: SeriesObservation[];
+  missing: { start: string; period: { label: string }; reason: string }[];
+};
+
+function trustedHost(value: string) {
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+    ? url.hostname
+    : "";
+}
+
+function monetaryBriefings(raw: unknown, asof: string): ArchivedSeries[] {
+  const parsed = BRIEFINGS.safeParse(raw);
+  if (!parsed.success || parsed.data.asof !== asof) return [];
+  const { releases } = parsed.data;
+  return Object.entries(MONETARY).flatMap(([name, { label, unit }]) => {
+    const byDate = new Map<string, SeriesObservation>();
+    const conflicts = new Set<string>();
+    for (const release of releases) {
+      const metric = BRIEFING_METRIC.safeParse(release.metrics[name]);
+      if (!metric.success) continue;
+      const row = metric.data;
+      const observed = vietnamDate(row.observed_at);
+      const origin = trustedHost(row.source);
+      const official = origin === "div.gov.vn";
+      const paired =
+        origin === "baophapluat.vn" &&
+        row.corroborating_source &&
+        row.corroborating_sha256 &&
+        trustedHost(row.corroborating_source) === "tapchikinhtetaichinh.vn";
+      if (
+        (!official && !paired) ||
+        row.unit !== unit ||
+        row.asof > row.published ||
+        row.published > asof ||
+        observed < row.published ||
+        observed > asof
+      )
+        continue;
+      const value = unit === "VND" ? row.value : Number((row.value * 100).toPrecision(12));
+      const existing = byDate.get(row.asof);
+      if (existing && existing.value !== value) conflicts.add(row.asof);
+      if (!existing || (existing.known_from ?? "") > row.published) {
+        byDate.set(row.asof, {
+          period: { kind: "observation", start: row.asof, label: row.asof },
+          value,
+          status: "retained briefing",
+          known_from: row.published,
+          evidence: official
+            ? `NHNN briefing published by DIV: ${row.source}`
+            : `Dated reports of the NHNN briefing, matched by the desktop archive: ${row.source} and ${row.corroborating_source}`,
+        });
+      }
+    }
+    const observations = [...byDate.values()]
+      .filter(({ period }) => !conflicts.has(period.start))
+      .sort((a, b) => a.period.start.localeCompare(b.period.start));
+    if (!observations.length) return [];
+    const key = `vn.${name.slice(3)}`;
+    const frequency = "selected dated briefings";
+    return [
+      {
+        meta: {
+          key,
+          name: label,
+          frequency,
+          unit: { kind: unit === "VND" ? "VND" : "percent" },
+          as_published: {
+            unit: unit === "fraction/year" ? "percent per year" : unit === "fraction" ? "percent" : "VND",
+            frequency,
+          },
+        },
+        observations,
+        missing: [...conflicts].map((date) => ({
+          start: date,
+          period: { label: date },
+          reason: "Conflicting retained reports.",
+        })),
+      },
+    ];
+  });
+}
 const LABELS: Record<string, string> = {
   vn_cpi_yoy: "Vietnam CPI inflation year over year",
   vn_cpi_mom: "Vietnam CPI change month over month",
@@ -68,16 +178,15 @@ function officialUrl(value: string) {
 }
 
 export function archivedMacro(raw: unknown, asof: string): Implementation<MacroSeries> | undefined {
-  const parsed = z.object({ asof: DAY, series: z.record(z.string(), z.unknown()) }).safeParse(raw);
+  const parsed = z
+    .object({
+      asof: DAY,
+      series: z.record(z.string(), z.unknown()).optional().default({}),
+      monetary_releases: z.unknown().optional(),
+    })
+    .safeParse(raw);
   if (!parsed.success || parsed.data.asof !== asof) return undefined;
-  const series = new Map<
-    string,
-    {
-      meta: SeriesMeta;
-      observations: SeriesObservation[];
-      missing: { start: string; period: { label: string }; reason: string }[];
-    }
-  >();
+  const series = new Map<string, ArchivedSeries>();
   for (const [name, rawSeries] of Object.entries(parsed.data.series)) {
     const verified = SERIES.safeParse(rawSeries);
     if (!verified.success || !/^vn_[a-z0-9_]+$/.test(name)) continue;
@@ -135,13 +244,19 @@ export function archivedMacro(raw: unknown, asof: string): Implementation<MacroS
       }),
     });
   }
+  for (const entry of monetaryBriefings(parsed.data.monetary_releases, asof)) {
+    series.set(entry.meta.key, entry);
+  }
   if (!series.size) return undefined;
   return {
     async search(query) {
-      const term = query.trim().toLowerCase();
+      const terms = query.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
       return [...series.values()]
         .map(({ meta }) => meta)
-        .filter((meta) => meta.key.includes(term) || meta.name.toLowerCase().includes(term));
+        .filter((meta) => {
+          const words = `${meta.key} ${meta.name}`.toLowerCase();
+          return terms.every((term) => words.includes(term));
+        });
     },
     async observations(key, { limit, end }) {
       const entry = series.get(key);

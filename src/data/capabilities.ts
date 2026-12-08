@@ -287,6 +287,8 @@ type Article = {
   url?: string | null;
   /** When it was published, or failing that listed or obtained: the time the source dates it by. */
   published_at?: string | null;
+  /** When this version first appeared in the retained archive. */
+  first_observed_at?: string;
   /** What `published_at` is: the publication time, or failing one, when it was listed or obtained. */
   time_kind?: string | null;
   annotations?: { summary?: string | null; sentiment?: string | null; impact?: string | null } | null;
@@ -300,6 +302,14 @@ type ArticlePage = {
     through: string;
     retained: number;
     provider_last_page_reached: boolean;
+  };
+  market_headline_sample?: {
+    publisher: string;
+    from: string;
+    through: string;
+    retained: number;
+    omitted: number;
+    status: "available" | "partial" | "empty_sample";
   };
 };
 /** The filters articles can be asked for by, as the news source names them. */

@@ -40,6 +40,7 @@ function timeOf(article: { published_at: string | null; time_kind: string | null
 const ARTICLE = z.object({
   id: z.string(),
   published_at: z.string().nullable(),
+  first_observed_at: z.string().optional(),
   /** What the time is: published, or failing a stated publication time, when it was listed or obtained. */
   time_kind: z.string().nullable(),
   publisher: z.string().nullable(),
@@ -60,6 +61,16 @@ const OUT = z.object({
       through: z.string(),
       retained: z.number().int().nonnegative(),
       provider_last_page_reached: z.boolean(),
+    })
+    .optional(),
+  market_headline_sample: z
+    .object({
+      publisher: z.string(),
+      from: z.string(),
+      through: z.string(),
+      retained: z.number().int().nonnegative(),
+      omitted: z.number().int().nonnegative(),
+      status: z.enum(["available", "partial", "empty_sample"]),
     })
     .optional(),
   next_cursor: z.string().nullable(),
@@ -125,6 +136,7 @@ export function newsTool(news: News) {
       const articles = sourced.data.articles.map((article) => ({
         id: article.id,
         published_at: article.published_at ?? null,
+        ...(article.first_observed_at ? { first_observed_at: article.first_observed_at } : {}),
         time_kind: article.time_kind ?? null,
         publisher: article.publisher ?? null,
         title: article.title ?? null,
@@ -134,6 +146,7 @@ export function newsTool(news: News) {
         url: article.url ?? null,
       }));
       const cursor = sourced.data.next_cursor ?? null;
+      const market = sourced.data.market_headline_sample;
       return {
         payload: {
           ...(symbol ? { symbol } : {}),
@@ -141,9 +154,13 @@ export function newsTool(news: News) {
           ...(until ? { until } : {}),
           ...(sourced.data.headline_sample ? { headline_sample: sourced.data.headline_sample } : {}),
           articles,
+          ...(market ? { market_headline_sample: market } : {}),
           next_cursor: cursor,
         },
-        provenance: provenanceOf(sourced, { subject: symbol, as_of: sourced.data.headline_sample?.through }),
+        provenance: provenanceOf(sourced, {
+          subject: symbol,
+          as_of: sourced.data.headline_sample?.through ?? market?.through.slice(0, 10),
+        }),
         summary: message("tool.articles", {
           count: articles.length,
           ...(symbol ? { symbol } : {}),
@@ -151,7 +168,18 @@ export function newsTool(news: News) {
         }),
       };
     },
-    render({ symbol, query, until, articles, headline_sample: sample, next_cursor }, { id, room }) {
+    render(
+      {
+        symbol,
+        query,
+        until,
+        articles,
+        headline_sample: sample,
+        market_headline_sample: market,
+        next_cursor,
+      },
+      { id, room },
+    ) {
       const head = [
         `${articles.length} article${articles.length === 1 ? "" : "s"} on this page${symbol ? ` about ${symbol}` : ""}${query ? ` on "${query}"` : ""}${until ? ` up to ${until}` : ""}`,
       ];
@@ -164,12 +192,19 @@ export function newsTool(news: News) {
           "Full text, article-level tone and market impact are unavailable in this source. Empty results leave other news unknown.",
         );
       }
+      if (market) {
+        head.push(
+          `Retained market headline sample from ${market.publisher} (one publisher), ${market.from} to ${market.through}: ${market.retained} retained, ${market.omitted} omitted. Status: ${market.status}.`,
+          "Headlines and RSS excerpts are secondary reporting. Full articles, representative sentiment, exhaustive coverage and an edit history are unavailable.",
+        );
+      }
       const rows = articles.map((article) => {
         const tone = [article.sentiment, article.impact && `${article.impact} impact`]
           .filter(Boolean)
           .join(", ");
         return [
           `${timeOf(article)} ${oneLine(article.publisher ?? "unknown publisher")}: ${oneLine(article.title ?? "untitled")}${tone ? ` (${oneLine(tone)})` : ""} [article ${article.id}]`,
+          ...(article.first_observed_at ? [`  Archive first observed: ${article.first_observed_at}`] : []),
           ...(article.summary ? [indented(article.summary)] : []),
           ...(article.url ? [`  ${oneLine(article.url)}`] : []),
         ].join("\n");

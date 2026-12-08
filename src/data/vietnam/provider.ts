@@ -60,6 +60,7 @@ const SNAPSHOT = z.object({
   share_registry: z.unknown().optional(),
   news: z.unknown().optional(),
   news_coverage: z.unknown().optional(),
+  market_news: z.unknown().optional(),
   domestic_macro: z.unknown().optional(),
   metrics: z
     .object({
@@ -267,7 +268,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     };
   }
 
-  const news = archivedNews(snapshot.news, snapshot.news_coverage, asof, (symbol) => {
+  const news = archivedNews(snapshot.news, snapshot.news_coverage, snapshot.market_news, asof, (symbol) => {
     if (instrumentFor(symbol).instrument !== security)
       fail("no_data", "An index has no issuer headline sample.");
   });

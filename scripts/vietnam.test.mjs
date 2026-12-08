@@ -51,6 +51,33 @@ const news = () => [
   },
   { id: 1233, published: "2026-12-01T15:09:00", headline: "BID discloses branch update" },
 ];
+const marketHeadlines = () => ({
+  asof: date,
+  status: "available",
+  window_start: "2026-11-27T00:00:00+07:00",
+  window_end: `${date}T19:41:00+07:00`,
+  article_limit: 2,
+  eligible_unique_count: 8,
+  omitted_count: 6,
+  records: [
+    {
+      id: `market:${"9".repeat(24)}`,
+      title: "Banking sector rates headline",
+      url: "https://vneconomy.vn/rates-fixture.htm",
+      published: `${date}T08:00:00+07:00`,
+      first_observed_at: `${date}T19:42:00+07:00`,
+      excerpt: "Market headline fixture excerpt.",
+    },
+    {
+      id: `market:${"8".repeat(24)}`,
+      title: "December market brief",
+      url: "https://vneconomy.vn/market-fixture.htm",
+      published: "2026-12-02T10:00:00+07:00",
+      first_observed_at: `${date}T19:42:00+07:00`,
+      excerpt: "",
+    },
+  ],
+});
 const windowStart = "2025-12-04";
 const observed = `${date}T08:28:54.631888+07:00`;
 const registryUrl = "https://vsdc.vn/vi/s-detail/2015";
@@ -311,6 +338,34 @@ test("headline sample preserves time boundaries, coverage and provenance without
   assert.equal(vietnamSnapshot(fixture).provider.capabilities.news, undefined);
 });
 
+test("market headlines distinguish the publisher sample from issuer or unavailable articles", async () => {
+  const fixture = { ...snapshot(), market_news: marketHeadlines() };
+  const feed = vietnamSnapshot(fixture).provider.capabilities.news;
+  const market = await feed.articles({ limit: 1 });
+  assert.equal(market.articles[0].first_observed_at, `${date}T19:42:00+07:00`);
+  assert.equal(market.articles[0].publisher, "VnEconomy / Tạp chí Kinh tế Việt Nam");
+  assert.equal(market.market_headline_sample.omitted, 6);
+  assert.equal(market.headline_sample, undefined);
+  assert.equal(
+    (await feed.articles({ limit: 1, after: market.next_cursor })).articles[0].title,
+    "December market brief",
+  );
+  assert.equal(
+    (await feed.articles({ limit: 1, query: "rates" })).articles[0].title,
+    "Banking sector rates headline",
+  );
+  assert.equal((await feed.articles({ limit: 2, until: "2026-12-03T23:40:00Z" })).articles.length, 0);
+  await assert.rejects(feed.articles({ limit: 1, symbol: "BID.VN", after: market.next_cursor }), {
+    kind: "invalid",
+  });
+  await assert.rejects(feed.articles({ limit: 1, since: "2026-12-05" }), { kind: "no_data" });
+  await assert.rejects(feed.articles({ limit: 1, sentiment: "bearish" }), { kind: "unsupported" });
+  fixture.market_news.records[0].first_observed_at = "2026-12-04T17:00:01Z";
+  const invalidMarket = vietnamSnapshot(fixture).provider.capabilities.news;
+  await assert.rejects(invalidMarket.articles({ limit: 1 }), { kind: "unsupported" });
+  assert.equal((await invalidMarket.articles({ limit: 1, symbol: "BID.VN" })).articles.length, 1);
+});
+
 test("macro distinguishes published observations, retained data and withheld periods", async () => {
   const feed = vietnamSnapshot(snapshot()).provider.capabilities.macroSeries;
   assert.equal((await feed.search("CPI"))[0].key, "vn.cpi_yoy");
@@ -329,6 +384,45 @@ test("macro distinguishes published observations, retained data and withheld per
   assert.equal(gdp.coverage.missing[0].period.label, "2026-Q3");
 });
 
+test("Vietnam monetary briefing metrics keep publication and observation dates distinct from policy rates", async () => {
+  const fixture = snapshot();
+  const observation = {
+    value: 0.0644,
+    unit: "fraction/year",
+    asof: "2026-10-10",
+    published: "2026-10-31",
+    observed_at: `${date}T09:00:00+07:00`,
+    status: "available",
+    source: "https://baophapluat.vn/source-fixture.html",
+    source_sha256: "a".repeat(64),
+    corroborating_source: "https://tapchikinhtetaichinh.vn/source-fixture.html",
+    corroborating_sha256: "b".repeat(64),
+  };
+  fixture.domestic_macro.monetary_releases = {
+    asof: date,
+    releases: [
+      { metrics: { vn_new_deposit_rate: observation } },
+      { metrics: { vn_new_deposit_rate: { ...observation, asof: "2026-11-04", published: "2026-12-05" } } },
+      {
+        metrics: {
+          vn_new_deposit_rate: { ...observation, asof: "2026-10-11", observed_at: "2026-12-04T18:00:00Z" },
+        },
+      },
+    ],
+  };
+  const series = vietnamSnapshot(fixture).provider.capabilities.macroSeries;
+  assert.deepEqual(await series.search("Vietnam policy rate"), []);
+  const [key] = await series.search("Vietnam new deposit rate");
+  assert.equal(key.key, "vn.new_deposit_rate");
+  assert.equal(key.as_published.unit, "percent per year");
+  const { observations } = await series.observations(key.key, { limit: 10 });
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0].period.start, "2026-10-10");
+  assert.equal(observations[0].known_from, "2026-10-31");
+  assert.equal(observations[0].value, 6.44);
+  assert.match(observations[0].evidence, /baophapluat.*tapchikinhtetaichinh/);
+});
+
 test("archived PDFs and ex-dates preserve the publication cutoff, issuer and original source", async () => {
   const { provider } = vietnamSnapshot(snapshot());
   const { filings, corporateActions } = provider.capabilities;
@@ -340,7 +434,7 @@ test("archived PDFs and ex-dates preserve the publication cutoff, issuer and ori
   const target = { symbol: "BID.VN", accession: "vn-bidv-fixture", section: "customer_loans" };
   const first = await filings.section(target, {});
   assert.equal(first.content, null);
-  assert.equal(first.source_url, filing.url + "#page=21");
+  assert.equal(first.source_url, `${filing.url}#page=21`);
   assert.equal(first.next_cursor, "22");
   const second = await filings.section(target, { after: first.next_cursor });
   assert.equal(second.content, "OCR loan schedule fixture.");
@@ -377,7 +471,7 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6]. Issuer filings [e7] and their text [e8] accompany the stock notice [e9].",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6]. Issuer filings [e7] and their text [e8] accompany the stock notice [e9]. Market headlines [e10] are from one publisher.",
         }
       : {
           role: "assistant",
@@ -396,6 +490,7 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
               from: "22:0",
             }),
             call(8, "corporate_actions", { symbol: "BID.VN" }),
+            call(9, "news", { limit: 2 }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -418,7 +513,7 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
     res.end(`${parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join("")}data: [DONE]\n\n`);
   });
   try {
-    await writeFile(file, JSON.stringify(snapshot()));
+    await writeFile(file, JSON.stringify({ ...snapshot(), market_news: marketHeadlines() }));
     await writeFile(second, JSON.stringify({ ...snapshot(), company_name: "Other archive" }));
     await writeFile(
       join(dir, "config.json"),
@@ -448,6 +543,7 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
       "filings",
       "macro_series",
       "news",
+      "news",
       "ownership",
       "price_history",
       "profile",
@@ -463,6 +559,9 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
     assert.match(context, /No matching transaction notice found in this sample/);
     assert.match(context, /latest verified issuer governance period .* ends on 2026-06-30/);
     assert.match(context, /Retained issuer headline and excerpt sample/);
+    assert.match(context, /Retained market headline sample from VnEconomy/);
+    assert.match(context, /2 retained, 6 omitted/);
+    assert.match(context, /Market headline fixture excerpt/);
     assert.match(context, /BID announces stock dividend/);
     assert.match(context, /3\.14.*known from 2026-12-03/);
     assert.match(context, /OCR loan schedule fixture/);
