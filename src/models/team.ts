@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** One shared DeepSeek request budget for all specialists in a question. */
+/** Share a question's DeepSeek budget while reserving a report call for each specialist. */
 
 import type { ModelClient, ModelRoute } from "../contracts/index.js";
 
@@ -8,37 +8,60 @@ export type Team = {
   deepseek: { maxRequests: number; maxOutputTokens: number };
 };
 
-export function deepSeekBudget({ maxRequests, maxOutputTokens }: Team["deepseek"]) {
+export function deepSeekBudget({ maxRequests, maxOutputTokens }: Team["deepseek"], specialists = 1) {
   let requested = 0;
-  return (client: ModelClient): ModelClient => ({
-    ...client,
-    async *stream(request, signal) {
-      if (signal?.aborted) {
-        yield { type: "error", error: { kind: "aborted", message: "Request cancelled.", retryable: false } };
-        return;
-      }
-      if (requested >= maxRequests) {
-        yield {
-          type: "error",
-          error: {
-            kind: "provider",
-            message: "The question's DeepSeek request limit has been reached.",
-            retryable: false,
+  let assigned = 0;
+  return (client: ModelClient): ModelClient => {
+    let remaining = Math.floor(maxRequests / specialists) + (assigned++ < maxRequests % specialists ? 1 : 0);
+    return {
+      ...client,
+      async *stream(request, signal) {
+        if (signal?.aborted) {
+          yield {
+            type: "error",
+            error: { kind: "aborted", message: "Request cancelled.", retryable: false },
+          };
+          return;
+        }
+        if (remaining <= 0 || requested >= maxRequests) {
+          yield {
+            type: "error",
+            error: {
+              kind: "provider",
+              message: "This specialist has reached its share of the question's DeepSeek request limit.",
+              retryable: false,
+            },
+          };
+          return;
+        }
+        // Reserve before awaiting so a fast agent cannot consume another specialist's report call.
+        requested++;
+        remaining--;
+        const final = remaining === 0 && request.toolChoice !== "none";
+        for await (const part of client.stream(
+          {
+            ...request,
+            maxOutputTokens: Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens),
+            ...(final
+              ? {
+                  toolChoice: "none" as const,
+                  messages: [
+                    ...request.messages,
+                    {
+                      role: "user" as const,
+                      text:
+                        "Write the finished specialist report now using the evidence already available. " +
+                        "Cite the recorded evidence IDs and state material gaps. Do not request more data.",
+                    },
+                  ],
+                }
+              : {}),
           },
-        };
-        return;
-      }
-      // Reserve before any await so concurrent agents cannot spend the same slot.
-      requested++;
-      for await (const part of client.stream(
-        {
-          ...request,
-          maxOutputTokens: Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens),
-        },
-        signal,
-      )) {
-        yield part.type === "error" ? { ...part, error: { ...part.error, retryable: false } } : part;
-      }
-    },
-  });
+          signal,
+        )) {
+          yield part.type === "error" ? { ...part, error: { ...part.error, retryable: false } } : part;
+        }
+      },
+    };
+  };
 }

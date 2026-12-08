@@ -278,7 +278,8 @@ export function createEngine(settings: EngineSettings): Engine {
     ...(team && specialists
       ? {
           specialists: () => {
-            const budget = deepSeekBudget(team.deepseek);
+            const count = [...specialists.values()].filter(({ provider }) => provider === "deepseek").length;
+            const budget = deepSeekBudget(team.deepseek, count);
             return new Map(
               [...specialists].map(([name, model]) => [
                 name,

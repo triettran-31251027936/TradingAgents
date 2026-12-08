@@ -153,6 +153,7 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
     assert.equal(requests.length, 2);
     assert.ok(requests.every((request) => request.max_tokens <= 2048));
     assert.ok(requests.every((request) => request.thinking?.type === "disabled"));
+    assert.ok(requests.every((request) => request.tool_choice === "none"));
     assert.ok(requests.every((request) => /29350|29,350/.test(JSON.stringify(request.messages))));
     assert.ok(outcome.evidence.some(({ tool }) => tool === "quote"));
     assert.match(outcome.answer, /29,350/);
@@ -222,4 +223,39 @@ test("parallel DeepSeek calls share one cap and failures cannot bypass it", asyn
   assert.equal(calls, 1);
   assert.equal(left[0].error.retryable, false);
   assert.match(right[0].error.message, /request limit/);
+});
+
+test("each DeepSeek specialist saves its last budgeted request for a report", async () => {
+  const budget = deepSeekBudget({ maxRequests: 6, maxOutputTokens: 2048 }, 2);
+  const seen = [];
+  const fixture = {
+    model: "fixture",
+    async *stream(request) {
+      seen.push(request);
+      yield { type: "text", text: "reported" };
+    },
+  };
+  const equity = budget(fixture);
+  const risk = budget(fixture);
+  const request = {
+    system: "",
+    messages: [{ role: "user", text: "BID report" }],
+    tools: [],
+    maxOutputTokens: 4096,
+  };
+  for (let step = 0; step < 3; step++) {
+    await Array.fromAsync(equity.stream(request));
+  }
+  const exceeded = await Array.fromAsync(equity.stream(request));
+  assert.match(exceeded[0].error.message, /request limit/);
+  for (let step = 0; step < 3; step++) {
+    await Array.fromAsync(risk.stream(request));
+  }
+  assert.deepEqual(
+    seen.map((call) => call.toolChoice),
+    [undefined, undefined, "none", undefined, undefined, "none"],
+  );
+  assert.ok(seen.every((call) => call.maxOutputTokens === 2048));
+  assert.match(seen[2].messages.at(-1).text, /finished specialist report/);
+  assert.equal(request.messages.length, 1);
 });

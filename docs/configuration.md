@@ -83,7 +83,9 @@ credential command or environment variable. The team profile contains model name
 
 The main agent delegates through the native `run_agent` tool. Its specialists can read cited
 records passed with their briefs. DeepSeek specialists share the request limit for each question.
-Failed requests count against the limit. Use `none` to reserve the output cap for tool calls and
+Each specialist gets a share of that request limit. Its last request has tools disabled so it can
+report using the evidence it already read. Failed requests count against the limit.
+Use `none` to reserve the output cap for tool calls and
 reports instead of private reasoning tokens. The output cap applies to each DeepSeek request and
 does not set a dollar budget. Run events identify the provider and model actually selected for
 each role.
