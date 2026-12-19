@@ -92,7 +92,7 @@ def read_research(lines, question):
     """Read exactly one completed native turn, rejecting gaps and capped research."""
     session = turn = main = completed = final_report = None
     previous = -1
-    runs, reports, finishes = {}, {}, {}
+    runs, reports, finishes, failures = {}, {}, {}, {}
     for line in lines:
         envelope = json.loads(line)
         seq = envelope["seq"]
@@ -122,6 +122,12 @@ def read_research(lines, question):
                 }
         elif kind == "model.step.completed" and (identity == main or identity in runs):
             finishes[identity] = event["finish"]
+        elif kind == "agent.failed" and identity in runs:
+            cause = (event.get("error") or {}).get("kind")
+            failures[runs[identity]["role"]] = {
+                "context": "vượt giới hạn ngữ cảnh", "provider": "lỗi nhà cung cấp",
+                "timeout": "hết thời gian", "aborted": "đã dừng",
+            }.get(cause, "lỗi khi phân tích")
         elif kind == "agent.completed" and identity in runs:
             report = event["report"].strip()
             if report:
@@ -138,9 +144,10 @@ def read_research(lines, question):
             raise ValueError("Native research did not complete.")
     missing = SPECIALISTS.keys() - reports.keys()
     if missing:
-        raise ValueError(
-            "Native research is missing completed reports for " + ", ".join(sorted(missing)) + "."
-        )
+        details = [
+            f"{role} ({failures[role]})" if role in failures else role for role in sorted(missing)
+        ]
+        raise ValueError("Native research is missing completed reports for " + ", ".join(details) + ".")
     if not turn or not completed or not final_report or completed["answer"].strip() != final_report:
         raise ValueError("Native synthesis did not complete.")
     if not completed.get("sources") or completed.get("missingCitations"):
@@ -178,6 +185,10 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
         "measures new transactions and cannot stand in for the SBV policy rate. "
         f"Delegate once each to equity, macro, quant and risk. Use {ticker} for the issuer and VNINDEX.VN "
         "for the benchmark. Have the specialists read the supplied evidence before asking for more. "
+        "Batch the four independent delegations once the shared evidence is ready. "
+        "Send Macro only relevant dated series and a short market summary, never full price histories. "
+        "Give Macro dated CPI, GDP, credit and deposit observations with IDs. Require it to flag stale "
+        "values and separate observation dates from publication dates. Ask Quant to check share basis. "
         "Keep each brief short and pass only "
         "the relevant evidence IDs instead of copying entire tables. Ask for a concise report with "
         "citations, one main conclusion and material limitations. Wait for all four completed reports. "
@@ -200,7 +211,10 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
         home = folder / "native"
         home.mkdir(mode=0o700)
         (home / "config.json").write_text(
-            json.dumps({"providers": {"codex-cli": {"contextWindow": 131072}}})
+            json.dumps({"providers": {
+                "codex-cli": {"contextWindow": 131072},
+                "agy-cli": {"contextWindow": 65536},
+            }})
         )
         env = {key: os.environ[key] for key in inherited if key in os.environ}
         env.update(
@@ -221,7 +235,7 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
                     "--model",
                     "codex-cli/" + model,
                     "--reasoning",
-                    "low",
+                    "high",
                     "-p",
                     question,
                     "--json",

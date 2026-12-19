@@ -41,7 +41,7 @@ MANAGED = {
 }
 CONFIG_FILE = ROOT / "config/desktop.json"
 WRITE_LOCK = threading.Lock()
-RETIRED_DESKTOP_PROVIDERS = {"agy_cli", "agy", "antigravity"}
+RETIRED_DESKTOP_PROVIDERS = {"agy", "antigravity"}
 
 
 def emit(kind, payload):
@@ -98,7 +98,9 @@ def _migrate_desktop_providers(value):
     if routes:
         value["desktop_role_models"] = {
             role: codex_route(role)
-            if str(spec.get("provider")).strip().lower() in RETIRED_DESKTOP_PROVIDERS else spec
+            if (str(spec.get("provider")).strip().lower() in RETIRED_DESKTOP_PROVIDERS
+                or (spec.get("provider") == "agy_cli" and spec.get("model") == "gemini-3.8-flash-high"))
+            else spec
             for role, spec in routes.items()
         }
     return value
@@ -770,7 +772,7 @@ def dispatch(action, payload):
         from tradingagents.llm_clients import create_llm_client
 
         provider = payload.get("provider")
-        if provider not in ("deepseek", "codex_cli", "chatgpt"):
+        if provider not in ("deepseek", "codex_cli", "chatgpt", "agy_cli"):
             raise ValueError("Chọn một nhà cung cấp đã hỗ trợ.")
         try:
             controls = {"max_retries": 0, "max_tokens": 256} if provider == "deepseek" else {}
@@ -807,7 +809,7 @@ def dispatch(action, payload):
         if recovery_status["failed"]:
             emit("warning", {"message": "Có báo cáo/đề xuất chưa phục hồi được; giữ biên nhận và chặn duyệt lệnh liên quan để kiểm tra."})
         import tradingagents
-        from desktop.profiles import BALANCED_BUDGET, balanced_routes
+        from desktop.profiles import BALANCED_BUDGET, balanced_routes, trio_routes
         from tradingagents.llm_clients.model_catalog import MODEL_OPTIONS
 
         return {
@@ -815,6 +817,10 @@ def dispatch(action, payload):
             "config": cfg,
             "roles": ROLES,
             "routing_presets": {
+                "balanced_three": {
+                    "routes": trio_routes(),
+                    "budget": {**BALANCED_BUDGET, "deepseek_max_requests": 12},
+                },
                 "balanced_two": {
                     "routes": balanced_routes(role_names=ROLES),
                     "budget": BALANCED_BUDGET,
@@ -823,7 +829,7 @@ def dispatch(action, payload):
             "providers": sorted((set(MODEL_OPTIONS) | {"codex_cli"}) - RETIRED_DESKTOP_PROVIDERS),
             "models": {
                 name: MODEL_OPTIONS.get(name, {})
-                for name in ("deepseek", "codex_cli", "chatgpt")
+                for name in ("deepseek", "codex_cli", "chatgpt", "agy_cli")
             },
             "today": date.today().isoformat(),
             "history": history(cfg),

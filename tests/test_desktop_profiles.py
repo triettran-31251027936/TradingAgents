@@ -89,8 +89,13 @@ def test_meta_exposes_same_balanced_preset_to_ui(monkeypatch, tmp_path):
     cfg["results_dir"] = str(tmp_path / "reports")
     monkeypatch.setattr(bridge, "config", lambda: cfg)
     meta = bridge.dispatch("meta", {})
-    assert set(meta["routing_presets"]) == {"balanced_two"}
-    assert "agy_cli" not in meta["providers"] and "agy_cli" not in meta["models"]
+    assert set(meta["routing_presets"]) == {"balanced_two", "balanced_three"}
+    assert "agy_cli" in meta["providers"] and "agy_cli" in meta["models"]
+    routes = meta["routing_presets"]["balanced_three"]["routes"]
+    assert Counter(s["provider"] for s in routes.values()) == {"agy_cli": 3, "codex_cli": 5, "deepseek": 5}
+    assert routes["Portfolio Manager"] == {"provider": "codex_cli", "model": "gpt-6.2-sol", "effort": "high"}
+    assert routes["News Analyst"]["model"] == "gemini-4-neon-high"
+    assert set(routes) == set(ROLE_NAMES)
     preset = meta["routing_presets"]["balanced_two"]
     assert preset["routes"] == balanced_routes()
     assert preset["budget"] == BALANCED_BUDGET
@@ -116,7 +121,7 @@ def test_desktop_migrates_retired_provider_without_increasing_api_allocation(mon
     bridge.save_config(original)
     assert json.loads(path.read_text())["desktop_role_models"] == balanced_routes()
     with pytest.raises(ValueError, match="nhà cung cấp"):
-        bridge.dispatch("test_provider", {"provider": "agy_cli"})
+        bridge.dispatch("test_provider", {"provider": "agy"})
 
 
 def test_example_profile_reproduces_equal_allocation():

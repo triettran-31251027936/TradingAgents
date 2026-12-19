@@ -18,7 +18,7 @@ from tradingagents.llm_clients.factory import create_llm_client, create_tier_cli
 def cli_model(tmp_path, monkeypatch):
     executable = tmp_path / "fake-cli"
     executable.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{Path(sys.executable).resolve()}\n"
         + """
 import json, os, pathlib, sys, time
 args = sys.argv[1:]
@@ -261,7 +261,7 @@ def test_stateless_cli_requests_can_run_in_parallel_with_a_bound(tmp_path):
     capture = tmp_path / "captures"
     capture.mkdir()
     executable.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{Path(sys.executable).resolve()}\n"
         + """
 import json, os, pathlib, sys, time
 args=sys.argv[1:]; prompt=sys.stdin.read(); start=time.monotonic()
@@ -307,3 +307,24 @@ def test_codex_native_reasoning_effort_is_explicit(cli_model, tmp_path):
     assert command[command.index("--config") + 1] == 'model_reasoning_effort="high"'
     assert command[command.index("--model") + 1] == "gpt-6.1-sol"
     assert command[-1] == "-"
+
+
+def test_neon_high_worker_uses_approved_cli_and_high_effort(cli_model, monkeypatch, tmp_path):
+    from desktop.native_codex import run
+
+    monkeypatch.setenv("TRADINGAGENTS_AGY_BIN", cli_model.executable)
+    monkeypatch.setenv("TRADINGAGENTS_CODEX_BIN", "/does/not/exist")
+    model = cli_model.model_copy(update={
+        "provider": "agy_cli", "model_name": "gemini-4-neon-high", "cli_reasoning_effort": "high",
+    })
+    command = model._command(tmp_path, tmp_path / "answer.json")
+    assert command[command.index("--effort") + 1] == "high"
+    assert command[command.index("--model") + 1] == "gemini-4-neon-high"
+    assert "--sandbox" in command and "--dangerously-skip-permissions" not in command
+    reply = run({
+        "provider": "agy-cli", "model": "gemini-4-neon-high", "reasoning": "high",
+        "request": {"system": "Check dates", "messages": [{"role": "user", "text": "BID [e1]"}],
+                    "toolChoice": "none"},
+    }, str(tmp_path))
+    assert reply["text"] == "report"
+    assert "BID [e1]" in (tmp_path / "prompt.txt").read_text()

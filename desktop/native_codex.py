@@ -45,7 +45,8 @@ def run(payload, runtime):
     request = payload["request"]
     os.environ["TRADINGAGENTS_CLI_RUNTIME_DIR"] = runtime
     model = create_llm_client(
-        "codex_cli", payload["model"], cli_reasoning_effort=payload.get("reasoning"),
+        {"agy-cli": "agy_cli", "codex-cli": "codex_cli"}[payload.get("provider", "codex-cli")],
+        payload["model"], cli_reasoning_effort=payload.get("reasoning"),
     ).get_llm()
     response_format = request.get("responseFormat")
     if response_format is not None:

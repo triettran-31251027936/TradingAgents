@@ -15,6 +15,7 @@ paths are managed by the desktop. Optional save/HTML/show flags mirror the CLI.
 
 ## Authentication
 
+- `agy_cli` uses the signed-in Antigravity executable in sandboxed plan mode.
 - `codex_cli`: the installed Codex CLI's sign-in, via the existing CLI adapter.
 - **ChatGPT Subscription / `chatgpt`**: the original TradingAgents Plus/Pro OAuth
   provider. Settings supports browser sign-in, loopback callback, pasted callback,
@@ -32,7 +33,10 @@ saved Vietnamese equity run through the native TradingAgents research engine.
 The desktop looks for `bin/tradingagents-native` and `config/native-team.json`
 under its engine directory. `TRADINGAGENTS_NATIVE_BIN` and `TRADINGAGENTS_TEAM`
 accept absolute overrides. The profile needs the existing DeepSeek credential
-and Codex CLI sign-in. Backtest and settlement continue to use their existing
+and both CLI sign-ins. The native team assigns Macro to Neon High with a
+65,536-token context budget. Codex 6.2 Sol High coordinates the team, performs
+Quant research and reviews the decision. Equity and Risk share a ceiling of six
+DeepSeek Flash requests with 2,048 output tokens per request. Backtest and settlement continue to use their existing
 entry points.
 
 Portfolio Manager receives the four completed specialist reports and the dated
@@ -85,8 +89,14 @@ StockTwits returned 404, FRED lacked its data key and Polymarket was unreachable
 Settings contains dedicated Codex, DeepSeek and ChatGPT Subscription cards,
 private key entry, connection testing and a team/role assignment table. Inherit
 the original quick/deep tiers or assign each role its own provider and model.
-The desktop migrates existing agy assignments to Codex CLI. Presets cover Codex
-CLI and the balanced Codex + DeepSeek profile. Model IDs remain editable.
+The three-provider preset keeps the standard desktop role graph. Codex 6.2 Sol
+High handles Fundamentals, Research Manager, Trader, Conservative Analyst and
+Portfolio Manager. Neon High takes News, Sentiment and Aggressive Analyst.
+DeepSeek Flash handles Market, Bull, Bear, Neutral and Memory when due. The
+preset limits DeepSeek to 12 requests per run. Role counts do not predict token
+counts. Backtest limits apply to each cell. The two-provider preset remains
+available. Legacy agy aliases and the old Gemini 3.8 assignment migrate to Codex.
+Current `agy_cli` assignments persist. Model IDs remain editable.
 
 `model_routing.py` uses LangGraph metadata (including enclosing analyst
 namespaces) to choose a provider. Prompt text cannot switch a role. Tool binding

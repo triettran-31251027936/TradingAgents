@@ -249,3 +249,15 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
     else:
         assert "không hưởng quyền" in result["paper_proposal"]["reason"]
         assert not after["orders"]
+
+
+def test_missing_macro_explains_context_failure_without_exposing_provider_output():
+    lines = []
+    for line in stream("BID", omit="macro"):
+        row = json.loads(line)
+        if row["event"]["type"] == "agent.capped":
+            row["event"] = {"type": "agent.failed", "error": {"kind": "context", "message": "private"}}
+        lines.append(json.dumps(row))
+    with pytest.raises(ValueError, match="macro .*giới hạn ngữ cảnh") as caught:
+        native_review.read_research(lines, "BID")
+    assert "private" not in str(caught.value)

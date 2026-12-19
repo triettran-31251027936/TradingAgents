@@ -229,6 +229,8 @@ class CLIChatModel(BaseChatModel):
             ]
         if self.provider == "codex_cli" and self.cli_reasoning_effort:
             command.extend(["--config", f'model_reasoning_effort="{self.cli_reasoning_effort}"'])
+        if self.provider == "agy_cli" and self.cli_reasoning_effort:
+            command.extend(["--effort", self.cli_reasoning_effort])
         if self.model_name != "default":
             command.extend(["--model", self.model_name])
         # Codex accepts stdin; agy 1.4.7 requires an explicit --print value.

@@ -20,6 +20,17 @@ BALANCED_BUDGET = {
 }
 
 
+def trio_routes():
+    """Keep manager decisions on Codex and separate the three risk opinions."""
+    routes = balanced_routes()
+    for role, spec in routes.items():
+        if role in {"News Analyst", "Sentiment Analyst", "Aggressive Analyst"}:
+            routes[role] = {"provider": "agy_cli", "model": "gemini-4-neon-high", "effort": "high"}
+        elif spec["provider"] == "codex_cli":
+            spec.update(model="gpt-6.2-sol", effort="high")
+    return routes
+
+
 def codex_route(role):
     return {
         "provider": "codex_cli",
