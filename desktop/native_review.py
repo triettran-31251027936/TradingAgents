@@ -204,6 +204,14 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
             "Give Equity and Risk the page 22 sector evidence. Use the reconciled industry totals "
             "before OCR, and distinguish sector mix from individual borrower concentration."
         )
+    if ticker == "BID.VN":
+        from desktop.stock_actions import issuer_summary
+
+        if summary := issuer_summary(quant.get("stock_actions")):
+            question += (
+                " Pass this verified issuer disclosure to Quant, Equity and Risk. Cite the linked page. "
+                "Keep issuer-based multiples separate from registered balances. " + summary
+            )
     engine_python = ENGINE_ROOT / ".venv/bin/python"
     inherited = ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "LC_ALL", "DEEPSEEK_API_KEY")
     with TemporaryDirectory(prefix="tradingagents-native-review-") as directory:
