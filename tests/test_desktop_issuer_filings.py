@@ -78,3 +78,31 @@ def test_original_fundamentals_graph_runs_both_filing_tools(tmp_path, monkeypatc
         Propagator().create_initial_state("BID.VN", "2026-12-04"),
     )
     assert result["fundamentals_report"].endswith("#page=21")
+
+
+def test_isolated_cache_uses_only_a_verified_vietnamese_dictionary(tmp_path, monkeypatch):
+    import hashlib
+
+    isolated, engine = tmp_path / "isolated", tmp_path / "engine"
+    monkeypatch.setattr(filings, "ENGINE_CACHE", engine)
+    monkeypatch.setattr(filings, "VI_TRAINEDDATA_SHA256", hashlib.sha256(b"pinned").hexdigest())
+    path = "issuer-governance/tessdata/vie.traineddata"
+    for root in (isolated, engine):
+        (root / path).parent.mkdir(parents=True)
+    (isolated / path).write_bytes(b"bad")
+    assert filings._verified_language_dir(isolated) is None
+    (engine / path).write_bytes(b"pinned")
+    assert filings._verified_language_dir(isolated) == (engine / path).parent
+    (engine / path).write_bytes(b"changed")
+    assert filings._verified_language_dir(isolated) is None
+    (isolated / path).write_bytes(b"pinned")
+    assert filings._verified_language_dir(isolated) == (isolated / path).parent
+
+
+def test_sector_table_replaces_only_the_verified_bid_ocr_block(tmp_path, monkeypatch):
+    bad = "7017.798.612\n4. DỰ PHÒNG RỦI RO CHO VAY KHÁCH HÀNG\n18.967.424"
+    monkeypatch.setattr(filings, "_page_text", lambda *_: ("ocr_vi", bad))
+    _, text = filings._read_page(filings.BID_Q3_2026, 22, tmp_path)
+    assert "707798612" in text and "7017.798.612" not in text and "18.967.424" in text
+    assert filings._read_page(filings.BID_Q3_2026, 21, tmp_path)[1] == bad
+    assert filings._read_page({"sha256": "0"*64}, 22, tmp_path)[1] == bad

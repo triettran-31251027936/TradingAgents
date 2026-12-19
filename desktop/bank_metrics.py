@@ -106,6 +106,36 @@ def bid_capital_and_ownership(ticker, asof, cache_dir, proof):
     return metrics, sources, warnings
 
 
+# BIDV consolidated Q3 2026, note 3, PDF p.22. Transcribed from the
+# image, not parsed from OCR (the 2025 "other" cell has a spurious digit).
+BID_LOAN_SECTORS = (
+    ("Nông, lâm nghiệp và thủy sản", 94_246_039, 85_494_051),
+    ("Công nghiệp chế biến, chế tạo", 386_519_406, 350_377_788),
+    ("Điện, khí đốt và nước", 118_474_699, 107_931_215),
+    ("Xây dựng", 103_438_817, 103_863_347),
+    ("Bán buôn, bán lẻ và sửa chữa xe", 538_765_207, 573_299_742),
+    ("Dịch vụ", 580_406_031, 444_190_319),
+    ("Ngành khác", 739_944_982, 707_798_612),
+)
+BID_LOAN_PDF_HASH = "f925deaf7ca18d3119ed292a9fa30f587b96b0685aeae7113aa8b207a431e9dc"
+
+
+def bid_sector_table():
+    """Amounts in millions of VND. Require both totals from the signed edition."""
+    totals = (2_561_795_181, 2_372_955_074)
+    if tuple(sum(row[col] for row in BID_LOAN_SECTORS) for col in (1, 2)) != totals:
+        raise ValueError("BID sector loans do not reconcile to the two reported totals")
+    table = [
+        "Dư nợ khách hàng hợp nhất theo ngành, triệu đồng. Bảng đối chiếu từ trang 22.",
+        "",
+        "| Nhóm | 30/09/2026 | Tỷ trọng | 31/12/2025 | Tỷ trọng |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name, current, prior in (*BID_LOAN_SECTORS, ("Tổng", *totals)):
+        table.append(f"| {name} | {current} | {current / totals[0]:.2%} | {prior} | {prior / totals[1]:.2%} |")
+    return "\n".join(table) + "\n\nNgành khác gồm nhiều lĩnh vực. Bảng không cho biết dư nợ từng khách hàng."
+
+
 def bid_credit_quality(ticker, asof, cache_dir, proof, metrics):
     from desktop.depreciation_notes import BID_Q3_2026
 
@@ -134,6 +164,13 @@ def bid_credit_quality(ticker, asof, cache_dir, proof, metrics):
             "npl_ratio": npl / gross, "allowance_to_npl": (general + specific) / npl,
         })
     current, previous = periods
+    if source["sha256"] == BID_LOAN_PDF_HASH:
+        for index, entry in enumerate(periods, 1):
+            amounts = {row[0]: row[index] * 1_000_000 for row in BID_LOAN_SECTORS}
+            if sum(amounts.values()) != entry["gross_loans_vnd"]:
+                raise ValueError("BID industry amounts disagree with customer loan groups")
+            entry["sector_loans_vnd"] = amounts
+            entry["sector_fractions"] = {k: v / entry["gross_loans_vnd"] for k, v in amounts.items()}
     conflicts = []
     for key, expected in (
         ("bank_customer_loans_gross", current["gross_loans_vnd"]),

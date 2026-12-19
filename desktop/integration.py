@@ -512,6 +512,12 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     "\nPhạm vi gồm cho vay khách hàng hợp nhất. Tỷ lệ bao phủ dùng tổng dự phòng chung và cụ thể. "
                     f"[Thuyết minh phân loại nợ]({url}#page=21) · [Thuyết minh dự phòng]({url}#page=22)\n\n"
                 )
+                if credit["periods"][0].get("sector_loans_vnd"):
+                    from desktop.bank_metrics import BID_LOAN_PDF_HASH, bid_sector_table
+
+                    if credit["source"].get("sha256") == BID_LOAN_PDF_HASH:
+                        text += "#### Cơ cấu dư nợ theo ngành\n\n" + bid_sector_table() + "\n\n"
+                        text += f"[Thuyết minh cho vay khách hàng]({url}#page=22)\n\n"
             labels = {
                 "car_consolidated": "Tỷ lệ an toàn vốn hợp nhất (CAR)",
                 "tier1_ratio": "Tỷ lệ vốn cấp 1",

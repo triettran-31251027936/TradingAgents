@@ -180,3 +180,19 @@ def test_duplicate_balance_period_does_not_pick_one_loan_stock():
     assert m["bank_customer_loans_gross"]["value"] is None
     assert m["bank_accounting_loan_deposit_ratio"]["value"] is None
     assert m["bank_provider_ldr_observed"]["value"] is None
+
+
+def test_bid_loan_industries_balance_both_dates_and_require_matching_edition(tmp_path, monkeypatch):
+    monkeypatch.setattr(b, "verified_document", lambda *_a, **_kw: None)
+    proof = {"balance_period": [2026, 3]}
+    data = b.bid_credit_quality("BID", "2026-12-19", tmp_path, proof, {})
+    for row in data["periods"]:
+        assert len(row["sector_loans_vnd"]) == 7
+        assert sum(row["sector_loans_vnd"].values()) == row["gross_loans_vnd"]
+        assert sum(row["sector_fractions"].values()) == pytest.approx(1)
+    assert data["periods"][1]["sector_loans_vnd"]["Ngành khác"] == 707_798_612_000_000
+    monkeypatch.setattr(b, "BID_LOAN_SECTORS", b.BID_LOAN_SECTORS[:-1])
+    with pytest.raises(ValueError):
+        b.bid_credit_quality("BID", "2026-12-19", tmp_path, proof, {})
+    with pytest.raises(ValueError):
+        b.bid_sector_table()

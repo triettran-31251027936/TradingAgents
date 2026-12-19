@@ -195,6 +195,15 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
         "Synthesize in Vietnamese with citations and identify gaps. This is public research for a "
         "separate Portfolio Manager step. Do not propose or place an order."
     )
+    if ticker == "BID.VN" and any(
+        filing.get("accession") == "bidv-2026-q3-consolidated"
+        for filing in (quant.get("filings_catalog") or {}).get("filings", ())
+    ):
+        question += (
+            " Read both pages of customer_loans and cash_flow with filing_section continuations. "
+            "Give Equity and Risk the page 22 sector evidence. Use the reconciled industry totals "
+            "before OCR, and distinguish sector mix from individual borrower concentration."
+        )
     engine_python = ENGINE_ROOT / ".venv/bin/python"
     inherited = ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "LC_ALL", "DEEPSEEK_API_KEY")
     with TemporaryDirectory(prefix="tradingagents-native-review-") as directory:

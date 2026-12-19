@@ -15,7 +15,7 @@ from threading import Lock
 import requests
 from langchain_core.tools import tool
 
-from desktop.bank_metrics import BID_EARNINGS_CALL_Q3_2026
+from desktop.bank_metrics import BID_EARNINGS_CALL_Q3_2026, BID_LOAN_PDF_HASH, bid_sector_table
 from desktop.depreciation_notes import BID_Q3_2026
 from desktop.issuer_governance import verified_document
 
@@ -52,6 +52,7 @@ FILES = {
 MAX_PDF_BYTES = 20_000_000
 CHARACTERS_PER_PART = 3_400
 VI_TRAINEDDATA_SHA256 = "79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1"
+ENGINE_CACHE = Path(__file__).resolve().parents[1] / "work/runtime/cache"
 PDFIUM_LOCK = Lock()
 SCOPE = (
     "Selected dated editions of public issuer documents with indexed PDF pages. "
@@ -97,16 +98,28 @@ def _tesseract():
     return None
 
 
-def _ocr(image, cache_dir):
+def _verified_language_dir(cache_dir):
+    """Share only the pinned Vietnamese dictionary across isolated analysis caches."""
+    for root in dict.fromkeys((Path(cache_dir), ENGINE_CACHE)):
+        directory = root / "issuer-governance" / "tessdata"
+        trained = directory / "vie.traineddata"
+        try:
+            if (
+                not directory.is_symlink() and not trained.is_symlink()
+                and trained.is_file() and trained.stat().st_size <= 1_000_000
+                and hashlib.sha256(trained.read_bytes()).hexdigest() == VI_TRAINEDDATA_SHA256
+            ):
+                return directory
+        except OSError:
+            continue
+    return None
+
+
+def _ocr(image, language_dir):
     program = _tesseract()
     if not program:
         return "pdf_image_only", ""
-    language_dir = Path(cache_dir) / "issuer-governance" / "tessdata"
-    trained = language_dir / "vie.traineddata"
-    if (
-        trained.is_file() and not trained.is_symlink() and trained.stat().st_size <= 1_000_000
-        and hashlib.sha256(trained.read_bytes()).hexdigest() == VI_TRAINEDDATA_SHA256
-    ):
+    if language_dir:
         language_args = ["--tessdata-dir", str(language_dir), "-l", "vie"]
     else:
         languages = subprocess.run(
@@ -125,7 +138,7 @@ def _ocr(image, cache_dir):
 
 
 @lru_cache(maxsize=24)
-def _page_text(sha256, page_number, cache_dir):
+def _page_text(sha256, page_number, cache_dir, language_dir):
     from pypdfium2 import PdfDocument
 
     path = Path(cache_dir) / "issuer-governance" / (sha256 + ".pdf")
@@ -143,7 +156,7 @@ def _page_text(sha256, page_number, cache_dir):
                 return "embedded_pdf_text", text.replace("\r\n", "\n").strip()
             with closing(page.render(scale=3.0)) as bitmap:
                 bitmap.to_pil().save(image)
-        return _ocr(image, cache_dir)
+        return _ocr(image, language_dir)
 
 
 def _read_page(filing, page, cache_dir):
@@ -152,7 +165,13 @@ def _read_page(filing, page, cache_dir):
     except ImportError:
         return "extraction_unavailable", ""
     try:
-        return _page_text(filing["sha256"], page, str(cache_dir))
+        method, text = _page_text(filing["sha256"], page, str(cache_dir), _verified_language_dir(cache_dir))
+        if filing["sha256"] == BID_LOAN_PDF_HASH and page == 22 and method == "ocr_vi" and text:
+            # Keep unrelated notes and remove unreliable OCR of this exact table.
+            rest = re.split(r"(?im)^(?=.{0,8}DỰ PHÒNG RỦI RO CHO VAY)", text, maxsplit=1)
+            text = bid_sector_table() + ("\n\nOCR phần dự phòng\n" + rest[1] if len(rest) == 2
+                                         else "\n\nOCR gốc, ưu tiên bảng đã đối chiếu ở trên\n" + text)
+        return method, text
     except (OSError, ImportError, IndexError, ValueError, PdfiumError, subprocess.SubprocessError):
         return "extraction_unavailable", ""
 
