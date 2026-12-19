@@ -190,6 +190,8 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
         folder = Path(directory)
         archive = folder / "quantitative.json"
         snapshot = {key: quant[key] for key in PUBLIC_FIELDS if key in quant}
+        if (quant.get("valuation_reconciliation") or {}).get("post_rights_basis_verified") is True:
+            snapshot["post_rights_basis_verified"] = True
         if filing_cache is not None and (snapshot.get("filings_catalog") or {}).get("filings"):
             from desktop.issuer_filings import archived_excerpts
 
@@ -343,7 +345,7 @@ def publish(
         quant, research, cfg, model=model, spec=spec, book=book, emit=emit
     )
     state["investment_plan"] = (
-        "Tổng hợp từ điều phối nhóm TradingAgents v1.0.2.\n\n" + research["answer"]
+        "Tổng hợp từ điều phối nhóm TradingAgents v1.0.3.\n\n" + research["answer"]
     )
     state.pop("trader_investment_plan")
     details = {
@@ -396,7 +398,7 @@ def analyze(ticker, day, cfg, *, html=True, emit):
     if spec["provider"] != "codex_cli":
         raise ValueError("Native Portfolio Manager requires its configured Codex CLI route.")
     quant = _collect_quantitative(ticker, day, cfg, emit, cfg["results_dir"])
-    emit("progress", {"message": "Đang phân tích với bốn nhóm nghiên cứu của TradingAgents v1.0.2."})
+    emit("progress", {"message": "Đang phân tích với bốn nhóm nghiên cứu của TradingAgents v1.0.3."})
     research = run_native(
         quant, binary, profile, model=spec["model"], filing_cache=cfg["data_cache_dir"]
     )

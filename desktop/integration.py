@@ -322,7 +322,7 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
     q = result.get("quantitative")
     text = "## Canonical evidence and virtual execution\n\n"
     if native := result.get("native_research"):
-        text += "### TradingAgents v1.0.2 · Báo cáo theo vai trò\n\n"
+        text += "### TradingAgents v1.0.3 · Báo cáo theo vai trò\n\n"
         for report in native["reports"].values():
             text += f"#### {cell(report['role'])} · {cell(report['provider'])} / {cell(report['model'])}\n\n"
             text += report["report"] + "\n\n"
@@ -666,7 +666,12 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
             text += f"Giá đóng cửa chuẩn {cell(comparison.get('canonical_date'))}: {cell(comparison.get('canonical_close'))} VND/cp. Giá hồ sơ: {cell(comparison.get('provider_price'))}; giá vốn hóa/số cổ phiếu suy ra: {cell(comparison.get('provider_implied_price'))} VND/cp.\n\n"
             text += f"Quan sát hồ sơ: {cell(comparison.get('provider_observed_at'))}. Thời điểm giá hồ sơ chưa biết; ngày quan sát không phải ngày của giá. Các phiên trước trùng mức giá: {cell(', '.join(comparison.get('matching_prior_canonical_dates', [])) or 'không ghi nhận')}. Trùng giá không chứng minh trễ/điều chỉnh và không tự mở khóa định giá.\n\n"
             close = valuation.get("valuation_close") or {}
-            if close.get("status") == "last_completed_session_close":
+            pending_rights = valuation.get("post_rights_basis_verified") is False
+            if pending_rights:
+                text += f"{cell(valuation['reason'])}\n\n"
+                if valuation.get("prior_valuation_reason"):
+                    text += f"{cell(valuation['prior_valuation_reason'])}\n\n"
+            elif close.get("status") == "last_completed_session_close":
                 text += (
                     f"Định giá tại thời điểm phân tích {cell(close['analysis_date'])} dùng giá đóng cửa "
                     f"phiên hoàn tất gần nhất ngày {cell(close['session_date'])}, đã đối chiếu qua "
@@ -688,7 +693,7 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                     "Số điều chỉnh phản ánh biến động đã công bố đến kỳ báo cáo. "
                     f"[Bảng vốn chủ sở hữu quý III]({treasury['quarter_rollforward_url']})\n\n"
                 )
-            elif shares and shares.get("verified"):
+            elif not pending_rights and shares and shares.get("verified"):
                 historical = shares.get("source_basis") == "dated_registration_notice"
                 share_source = shares.get("notice_url") if historical else shares.get("source_url")
                 basis = (

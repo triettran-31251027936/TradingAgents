@@ -25,7 +25,7 @@ Credentials continue to be managed by the original provider. The app does not
 copy Codex tokens into TradingAgents, request keys in chat or store tokens in its
 renderer. OAuth callback mailboxes are temporary private local files.
 
-## Native v1.0.2 review
+## Native v1.0.3 review
 
 `TRADINGAGENTS_ANALYSIS_ENGINE=native` in the desktop engine's `.env` selects a
 saved Vietnamese equity run through the native TradingAgents research engine.

@@ -95,3 +95,30 @@ def test_ex_date_waits_for_matching_post_rights_share_count(quote):
         },
     }}
     assert evidence(quote)["status"] == "available"
+    from desktop.bank_equity import reconcile_ex_rights
+
+    reconcile_ex_rights(quote)
+    assert quote["valuation_reconciliation"]["post_rights_basis_verified"] is True
+    assert quote["metrics"]["pb"]["value"] > 0
+
+
+@pytest.mark.parametrize("notice", [True, False])
+def test_profile_cannot_mix_pre_rights_shares_with_ex_date_close(quote, notice):
+    from desktop.bank_equity import reconcile_ex_rights
+
+    quote["warnings"] = []
+    metrics = quote["metrics"]
+    metrics["pe_ttm"] = dict(metrics["pb"], value=6)
+    metrics["market_cap_at_canonical_close"] = dict(metrics["pb"], value=100)
+    reconcile_ex_rights(quote)
+    assert metrics["pb"]["value"] and not quote["warnings"]
+    quote["analysis_date"] = BID_NOTICE["ex_date"]
+    if not notice:
+        quote["stock_actions"] = {"status": "unavailable"}
+    for field in metrics.values():
+        field["asof"] = quote["analysis_date"]
+    reconcile_ex_rights(quote)
+    assert quote["valuation_reconciliation"]["post_rights_basis_verified"] is False
+    assert quote["warnings"] and metrics["roe_ttm"]["value"] and metrics["close"]["value"]
+    for key in ("pe_ttm", "market_cap_at_canonical_close", "book_value_per_common_share", "pb"):
+        assert metrics[key]["value"] is None and metrics[key]["status"] == "missing"

@@ -54,7 +54,7 @@ def provenance_markdown(details):
     text = "## Model selection and transport\n\n"
     text += {
         "per_role_extension": "Mode: per-role extension; the quick/deep labels above are only defaults.\n\n",
-        "native_review": "Mode: native TradingAgents v1.0.2 research and structured Portfolio Manager review.\n\n",
+        "native_review": "Mode: native TradingAgents v1.0.3 research and structured Portfolio Manager review.\n\n",
     }.get(details["mode"], "Mode: original TradingAgents quick/deep allocation.\n\n")
     text += "| Role | Provider | Requested model | Requested effort |\n| --- | --- | --- | --- |\n"
     for role, model in details["models"].items():

@@ -26,9 +26,8 @@ import pandas as pd
 import requests
 from stockstats import wrap
 
-from tradingagents.dataflows.errors import NoMarketDataError
-
 from desktop.market_calendar import EQUITY_CLOSE_CUTOFF
+from tradingagents.dataflows.errors import NoMarketDataError
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 CHART = "https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart"
@@ -39,7 +38,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 93
+VERSION = 94
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -819,7 +818,12 @@ def load(
                 warnings.append(f"{name}: {type(e).__name__}; missing, not inferred")
                 return {}
 
-        from desktop.technical_vietnam import anchor_dnse_close, anchor_history, check_freshness, reconcile_candle
+        from desktop.technical_vietnam import (
+            anchor_dnse_close,
+            anchor_history,
+            check_freshness,
+            reconcile_candle,
+        )
 
         price_reconciliations = []
 
@@ -1076,8 +1080,26 @@ def load(
                 else "Vietcap OHLCV"
             ),
         )
+        def check_rights(actions, dividends):
+            from desktop.bank_equity import reconcile_ex_rights
+
+            reconcile_ex_rights({
+                "ticker": ticker + ".VN", "analysis_date": asof, "metrics": metrics,
+                "stock_actions": actions, "cash_dividends": dividends, "share_registry": registry,
+                "valuation_reconciliation": valuation_proof, "warnings": warnings,
+            })
+
         if multiples_only:
             from desktop.relative_valuation import PEER_METRICS
+            from desktop.stock_actions import BID_NOTICE
+
+            if ticker + ".VN" == BID_NOTICE["ticker"] and asof >= BID_NOTICE["ex_date"]:
+                from desktop import cash_dividends, stock_actions
+
+                dividends = cash_dividends.load(ticker, asof, cache_dir, **vsdc_inputs)
+                check_rights(stock_actions.load(
+                    ticker + ".VN", asof, prices[-1]["date"], datetime.now(TZ), cache_dir, dividends,
+                ), dividends)
 
             bundle = _safe({
                 "ticker": ticker + ".VN", "analysis_date": asof, "prices": prices[-1:],
@@ -1116,7 +1138,11 @@ def load(
                     "observed_at": saved["observed_at"],
                     "sha256": saved["source_sha256"],
                 })
-        from desktop.bank_metrics import bid_capital_and_ownership, bid_credit_quality, extend as extend_bank
+        from desktop.bank_metrics import (
+            bid_capital_and_ownership,
+            bid_credit_quality,
+            extend as extend_bank,
+        )
 
         def bank_add(name, value, unit, formula, source, stamp):
             metrics[name] = {
@@ -1564,6 +1590,8 @@ def load(
                 ticker + ".VN", asof, prices[-1]["date"], datetime.now(TZ),
                 cache_dir, cash_dividend_evidence,
             )
+            check_rights(stock_action_evidence, cash_dividend_evidence)
+            missing = missing_metrics(metrics)
             if stock_action_evidence:
                 sources.extend(stock_action_evidence.get("sources", ()))
                 warnings.extend(stock_action_evidence.get("warnings", ()))
@@ -1572,8 +1600,8 @@ def load(
         market_risk = None
         if not prices_only:
             from desktop.benchmark_risk import evidence as market_risk_evidence
-            from desktop.issuer_outlook import load as load_issuer_outlook
             from desktop.issuer_filings import catalog as issuer_filings
+            from desktop.issuer_outlook import load as load_issuer_outlook
 
             rights = [
                 row for section in ("stock_rights", "upcoming_stock_rights")

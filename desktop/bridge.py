@@ -896,7 +896,7 @@ def dispatch(action, payload):
                     if row.get("finish") == "length":
                         text = "> Báo cáo bị cắt ở giới hạn token. Kết luận có thể chưa đầy đủ.\n\n" + text
                     sections.append({
-                        "name": label, "group": "TradingAgents v1.0.2",
+                        "name": label, "group": "TradingAgents v1.0.3",
                         "text": text, "html": markdown(text),
                     })
         review = report_coverage_review(path.parent, integration)

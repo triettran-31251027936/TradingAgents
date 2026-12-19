@@ -220,7 +220,7 @@ def test_native_bid_decision_uses_local_sizing_and_separate_approval(
     assert result["rating"] == "Overweight"
     assert result["paper_proposal"]["status"] == expected
     assert result["handoffs"]["Portfolio Manager"]["input_verified"]
-    assert "TradingAgents v1.0.2" in (report / "complete_report.md").read_text()
+    assert "TradingAgents v1.0.3" in (report / "complete_report.md").read_text()
     assert (report / "complete_report.html").is_file()
     assert (
         json.loads((report / "integration.json").read_text())["native_research"]["session"]

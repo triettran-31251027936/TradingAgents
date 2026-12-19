@@ -103,6 +103,39 @@ def _share_basis_matches(bundle, proof, price_day):
     return True
 
 
+def reconcile_ex_rights(bundle):
+    """Apply the same registered-share check to the profile, comps and equity scenarios."""
+    from desktop.stock_actions import BID_NOTICE
+
+    if bundle["ticker"] != BID_NOTICE["ticker"] or bundle["analysis_date"] < BID_NOTICE["ex_date"]:
+        return
+    actions = bundle.get("stock_actions") or {}
+    valuation = bundle["valuation_reconciliation"]
+    proof = valuation.get("registered_share_reconciliation") or {}
+    metrics = bundle["metrics"]
+    day = metrics["close"]["asof"]
+    matched = (
+        actions.get("status") == "available"
+        and any(all(row.get(key) == value for key, value in BID_NOTICE.items())
+                for row in actions.get("records", ()))
+        and proof.get("verified") is True and _share_basis_matches(bundle, proof, day)
+    )
+    valuation["post_rights_basis_verified"] = matched
+    if matched:
+        return
+    reason = (
+        "BID · Chưa đối chiếu được giá và số cổ phiếu sau ngày không hưởng quyền "
+        + BID_NOTICE["ex_date"] + ". Tạm ẩn vốn hóa, P/B, P/E và BVPS hiện tại."
+    )
+    if valuation.get("reason"):
+        valuation["prior_valuation_reason"] = valuation["reason"]
+    valuation.update(status="withheld", reason=reason)
+    bundle["warnings"].append(reason)
+    for name in ("market_cap_at_canonical_close", "pb", "pe_ttm", "book_value_per_common_share"):
+        if name in metrics:
+            metrics[name].update(value=None, status="missing", formula=reason)
+
+
 def evidence(bundle):
     if bundle["ticker"] != "BID.VN":
         return None
