@@ -39,6 +39,7 @@
     <section id="latest-panel" class="panel latest-panel"><div><span class="eyebrow">BÁO CÁO GẦN NHẤT</span><h2 id="latest-title">Chưa có báo cáo</h2><p id="latest-detail">Báo cáo được lưu sau khi phân tích hoàn tất.</p></div><button id="latest-open" class="button subtle" disabled>Xem báo cáo ↗</button></section>
    </div>
    <form id="analysis-form" class="panel controls"><div class="panel-heading"><h2>Thiết lập phân tích</h2><span class="tag">LIVE</span></div>
+    <label>Luồng phân tích<select id="analysis-engine"><option value="auto">Tự động · v1.0.3</option><option value="native">TradingAgents v1.0.3</option><option value="classic">Tranh luận · 13 vai trò</option></select></label><p id="engine-note" class="help">Cổ phiếu Việt Nam · 4 chuyên viên, tổng hợp và quản lý danh mục.</p>
     <label>Mã giao dịch<input id="ticker" name="ticker" value="FPT.VN" required autocomplete="off" spellcheck="false" class="ticker-input"></label>
     <div class="form-row"><label>Ngày phân tích<input id="trade-date" type="date" required></label><label>Tài sản<select id="asset-type"><option value="stock">Cổ phiếu</option><option value="crypto">Crypto</option></select></label></div>
     <fieldset><legend>Nhóm analyst</legend><div class="analyst-options"><label><input type="checkbox" value="market" checked>Thị trường</label><label><input type="checkbox" value="social" checked>Tâm lý</label><label><input type="checkbox" value="news" checked>Tin tức</label><label><input type="checkbox" value="fundamentals" checked>Cơ bản</label></div></fieldset>

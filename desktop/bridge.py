@@ -424,6 +424,22 @@ def callback():
     return Progress()
 
 
+def native_models(cfg):
+    from desktop.native_review import ENGINE_ROOT, SPECIALISTS, ROLE, codex_route
+
+    path = Path(os.environ.get("TRADINGAGENTS_TEAM", ENGINE_ROOT / "config/native-team.json"))
+    manager = cfg.get("desktop_role_models", {}).get(ROLE) or codex_route(ROLE)
+    models = {ROLE: manager, "TradingAgents Synthesis": {"provider": "codex_cli", "model": manager["model"]}}
+    try:
+        agents = json.loads(path.read_text())["agents"]
+        for key, label in SPECIALISTS.items():
+            provider, model = agents[key]["model"].split("/", 1)
+            models[label] = {"provider": provider.replace("-", "_"), "model": model}
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return {}
+    return models
+
+
 def _analysis_request(payload, cfg=None):
     from tradingagents.graph.trading_graph import _validate_trade_date
 
@@ -816,6 +832,7 @@ def dispatch(action, payload):
             "version": tradingagents.__version__,
             "config": cfg,
             "roles": ROLES,
+            "native_models": native_models(cfg),
             "routing_presets": {
                 "balanced_three": {
                     "routes": trio_routes(),
@@ -921,15 +938,27 @@ def dispatch(action, payload):
         from tradingagents.memory import TradingMemoryLog
 
         return {"entries": TradingMemoryLog(cfg).load_entries()}
-    if action == "analyze" and os.environ.get("TRADINGAGENTS_ANALYSIS_ENGINE") != "native":
-        return analyze(payload, cfg)
+    if action == "analyze":
+        engine = payload.get("analysis_engine", os.environ.get("TRADINGAGENTS_ANALYSIS_ENGINE", "classic"))
+        if engine == "classic":
+            return analyze(payload, cfg)
+        if engine not in ("native", "auto"):
+            raise ValueError("Luồng phân tích không hợp lệ.")
     if action in {"analyze", "native_analyze"}:
         from desktop.native_review import analyze as native_analyze
 
         options, ticker, _, asset, portfolio, day = _analysis_request(payload, cfg)
+        if action == "analyze" and engine == "auto" and not (
+            asset == "stock" and ticker.endswith(".VN") and cfg.get("desktop_vietnam", {}).get("enabled")
+            and portfolio is None and options["save"]
+        ):
+            return analyze(payload, cfg)
         if asset != "stock" or portfolio is not None or not options["save"]:
             raise ValueError("Native review requires a saved equity report and uses the local paper account.")
-        return native_analyze(ticker, day, cfg, html=options["html"], emit=emit)
+        result = native_analyze(ticker, day, cfg, html=options["html"], emit=emit)
+        if options["show"]:
+            result["show"] = True
+        return result
     if action == "backtest":
         from tradingagents.backtest import iter_grid, run_backtest, summarize
 

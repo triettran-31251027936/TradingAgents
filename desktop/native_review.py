@@ -427,6 +427,7 @@ def publish(
                 SPECIALISTS[key]: {"provider": row["provider"], "requested_model": row["model"]}
                 for key, row in research["reports"].items()
             },
+            "TradingAgents Synthesis": {"provider": "codex_cli", "requested_model": spec["model"]},
             ROLE: {
                 "provider": spec["provider"],
                 "requested_model": spec["model"],
@@ -469,11 +470,23 @@ def analyze(ticker, day, cfg, *, html=True, emit):
     spec = cfg.get("desktop_role_models", {}).get(ROLE) or codex_route(ROLE)
     if spec["provider"] != "codex_cli":
         raise ValueError("Native Portfolio Manager requires its configured Codex CLI route.")
+    emit("started", {"ticker": ticker, "date": day})
     quant = _collect_quantitative(ticker, day, cfg, emit, cfg["results_dir"])
     emit("progress", {"message": "Đang phân tích với bốn nhóm nghiên cứu của TradingAgents v1.0.3."})
     research = run_native(
         quant, binary, profile, model=spec["model"], filing_cache=cfg["data_cache_dir"]
     )
+    from desktop.bridge import markdown
+
+    for key, label in SPECIALISTS.items():
+        row = research["reports"][key]
+        text = row["report"]
+        if row.get("finish") == "length":
+            text = "> Báo cáo bị cắt ở giới hạn token. Kết luận có thể chưa đầy đủ.\n\n" + text
+        emit("role_report", {"name": label, "text": text, "html": markdown(text)})
+    answer = research["answer"]
+    emit("role_report", {"name": "TradingAgents Synthesis", "text": answer, "html": markdown(answer)})
+    emit("node", {"name": ROLE, "status": "running"})
     emit("progress", {"message": "Đã nhận đủ bốn báo cáo. Portfolio Manager đang đánh giá."})
     usage = TokenUsage()
     model = create_llm_client(

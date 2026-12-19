@@ -262,3 +262,23 @@ def test_missing_macro_explains_context_failure_without_exposing_provider_output
     with pytest.raises(ValueError, match="macro .*giới hạn ngữ cảnh") as caught:
         native_review.read_research(lines, "BID")
     assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("ticker,asset,save,engine,expected", [
+    ("BID.VN", "stock", True, "auto", "native"),
+    ("BID.VN", "stock", False, "auto", "classic"),
+    ("AAPL", "stock", True, "auto", "classic"),
+    ("BTC", "crypto", True, "auto", "classic"),
+    ("BID.VN", "stock", True, "classic", "classic"),
+])
+def test_desktop_engine_selection(monkeypatch, ticker, asset, save, engine, expected):
+    monkeypatch.setattr(bridge, "config", lambda: {"desktop_vietnam": {"enabled": True}})
+    monkeypatch.setattr(bridge, "_analysis_request", lambda *_: (
+        {"save": save, "show": True, "html": True}, ticker, [], asset, None, "2026-12-08"
+    ))
+    monkeypatch.setattr(bridge, "analyze", lambda *_: {"engine": "classic"})
+    monkeypatch.setattr(native_review, "analyze", lambda *a, **k: {"engine": "native"})
+    result = bridge.dispatch("analyze", {"analysis_engine": engine})
+    assert result["engine"] == expected
+    if expected == "native":
+        assert result["show"] is True
