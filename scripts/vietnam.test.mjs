@@ -431,6 +431,11 @@ test("archived PDFs and ex-dates preserve the publication cutoff, issuer and ori
     results.data.map((row) => row.accession),
     ["vn-bidv-fixture"],
   );
+  assert.equal(results.data[0].sections[0].state, "partial");
+  const empty = snapshot();
+  empty.filing_excerpts = [];
+  const catalogue = await vietnamSnapshot(empty).provider.capabilities.filings.list("BID.VN", { limit: 10 });
+  assert.equal(catalogue.data[0].sections[0].state, "by_reference");
   const target = { symbol: "BID.VN", accession: "vn-bidv-fixture", section: "customer_loans" };
   const first = await filings.section(target, {});
   assert.equal(first.content, null);

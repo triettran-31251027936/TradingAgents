@@ -111,7 +111,13 @@ export function archivedFilings(
           accepted_at: row.published,
           report_date: row.period_end,
           url: row.url,
-          sections: row.sections.map(({ section }) => ({ section, state: "available" })),
+          sections: row.sections.map(({ section, pdf_pages }) => {
+            const count = pdf_pages.filter((n) => pages.get(`${row.sha256}/${n}`)?.text.trim()).length;
+            return {
+              section,
+              state: count === pdf_pages.length ? "available" : count ? "partial" : "by_reference",
+            };
+          }),
         })),
       };
     },

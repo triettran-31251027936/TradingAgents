@@ -83,7 +83,11 @@ export function filingsTool(filings: Filings) {
         sections: (filing.sections ?? [])
           .filter((section) => section.state)
           .map((section) =>
-            section.state === "by_reference" ? `${section.section} (by reference)` : section.section,
+            section.state === "by_reference"
+              ? `${section.section} (by reference)`
+              : section.state === "partial"
+                ? `${section.section} (partial text, follow page cursors)`
+                : section.section,
           ),
         url: filing.url ?? null,
       }));
