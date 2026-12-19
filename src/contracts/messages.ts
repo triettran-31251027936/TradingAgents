@@ -886,6 +886,7 @@ export const PROVIDER_LABELS = {
   openrouter: "OpenRouter",
   "openai-compatible": "OpenAI-compatible server",
   "codex-cli": "Codex CLI",
+  "agy-cli": "Antigravity CLI",
 } as const;
 
 /** How a stored key is named when asked for: its provider's name, or the model server's. */

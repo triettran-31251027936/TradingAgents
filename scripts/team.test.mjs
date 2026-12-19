@@ -13,7 +13,7 @@ import { readTeam, resolveTeam } from "../dist/config/team.js";
 import { createEngine } from "../dist/engine/index.js";
 import { deepSeekBudget } from "../dist/models/team.js";
 
-test("BID evidence reaches the assigned Codex and DeepSeek specialists", async () => {
+test("BID evidence reaches the assigned Codex, Neon and DeepSeek specialists", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-local-team-"));
   try {
     const worker = join(dir, "codex-fixture");
@@ -22,7 +22,7 @@ test("BID evidence reaches the assigned Codex and DeepSeek specialists", async (
       `#!/usr/bin/env node
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { request, model } = JSON.parse(Buffer.concat(chunks));
+const { request, model, provider, reasoning } = JSON.parse(Buffer.concat(chunks));
 const names = new Set(request.tools.map(({ name }) => name));
 const results = request.messages.filter(({role}) => role === "tool").flatMap((message) => message.results);
 const call = (callId, name, args) => ({ callId, name, args });
@@ -44,7 +44,8 @@ if (names.has("run_agent")) {
     text = "BID's archived close is 29,350 VND [e1].";
   }
 } else {
-  if (model !== "codex-specialist" || !request.system.includes("dated archive cannot supply")) throw new Error("wrong route");
+  if (model === "gemini-4-neon-high" && (provider !== "agy-cli" || reasoning !== "high")) throw new Error("wrong Neon route");
+  if (!["codex-specialist", "gemini-4-neon-high"].includes(model) || !request.system.includes("dated archive cannot supply")) throw new Error("wrong route");
   if (!/29350|29,350/.test(JSON.stringify(request.messages))) throw new Error("no handoff");
   text = "The handed-off close is 29,350 VND [e1].";
 }
@@ -58,7 +59,7 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
       JSON.stringify({
         agents: {
           equity: { model: "deepseek/deepseek-flash", reasoning: "none" },
-          macro: { model: "codex-cli/codex-specialist", reasoning: "low" },
+          macro: { model: "agy-cli/gemini-4-neon-high", reasoning: "high" },
           quant: { model: "codex-cli/codex-specialist", reasoning: "low" },
           risk: { model: "deepseek/deepseek-flash", reasoning: "none" },
         },
@@ -73,7 +74,12 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
     };
     const paths = resolvePaths(env);
     const plan = await readTeam(planFile, ["equity", "macro", "quant", "risk"]);
-    const team = await resolveTeam(plan, env, paths, async () => 131072);
+    await writeFile(
+      join(dir, "config.json"),
+      JSON.stringify({ providers: { "agy-cli": { contextWindow: 65536 } } }),
+    );
+    const team = await resolveTeam(plan, env, paths, async (route) => route.contextWindow ?? 131072);
+    assert.equal(team.routes.get("macro").contextWindow, 65536);
     const { model } = await loadSettings(env, { paths, flags: { model: "codex-cli/codex-main" } });
     const requests = [];
     const engine = createEngine({
@@ -146,7 +152,7 @@ console.log(JSON.stringify({ calls, text, usage: { input_tokens: 80, output_toke
         main: ["codex-cli", "codex-main"],
         equity: ["deepseek", "deepseek-flash"],
         risk: ["deepseek", "deepseek-flash"],
-        macro: ["codex-cli", "codex-specialist"],
+        macro: ["agy-cli", "gemini-4-neon-high"],
         quant: ["codex-cli", "codex-specialist"],
       },
     );

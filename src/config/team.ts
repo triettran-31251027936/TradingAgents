@@ -13,7 +13,7 @@ const CONFIG = z.strictObject({
   agents: z.record(
     z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/),
     z.strictObject({
-      model: z.string().regex(/^(codex-cli|deepseek)\/[a-zA-Z0-9_.-]{1,100}$/),
+      model: z.string().regex(/^(codex-cli|agy-cli|deepseek)\/[a-zA-Z0-9_.-]{1,100}$/),
       reasoning: z.enum(["none", "low", "medium", "high", "xhigh", "max", "provider-default"]).optional(),
     }),
   ),
@@ -42,7 +42,7 @@ export async function readTeam(path: string, names: readonly string[]) {
   const parsed = CONFIG.safeParse(input);
   if (!parsed.success)
     throw new Error(
-      "The team profile must name Codex CLI or DeepSeek models and set DeepSeek request and output-token limits.",
+      "The team profile must name Codex CLI, Antigravity CLI or DeepSeek models and set DeepSeek request and output-token limits.",
     );
   const entries = Object.entries(parsed.data.agents).sort(([a], [b]) => a.localeCompare(b));
   if (!entries.length || entries.some(([name]) => !names.includes(name)))

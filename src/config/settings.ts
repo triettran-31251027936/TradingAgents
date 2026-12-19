@@ -63,6 +63,7 @@ const providerFields: Record<ProviderId, Record<string, z.ZodType>> = {
   chatgpt: { contextWindow },
   "openai-compatible": serverFields,
   "codex-cli": { contextWindow },
+  "agy-cli": { contextWindow },
   openai: { contextWindow },
   anthropic: { contextWindow },
   google: { contextWindow },
@@ -213,7 +214,7 @@ export async function loadSettings(
       ...levels,
       ...(window ? { contextWindow: window } : {}),
     };
-  } else if (choice?.provider === "codex-cli") {
+  } else if (choice?.provider === "codex-cli" || choice?.provider === "agy-cli") {
     const python = fromEnv(ENV.codexPython);
     const worker = fromEnv(ENV.codexWorker);
     if (!python || !worker || !isAbsolute(python) || !isAbsolute(worker)) {
@@ -221,9 +222,9 @@ export async function loadSettings(
     } else if (reasoning === "none" || reasoning === "minimal") {
       problems.push("Codex CLI requires low, medium, high, xhigh, max or provider-default reasoning.");
     } else {
-      const window = file.providers?.["codex-cli"]?.contextWindow;
+      const window = file.providers?.[choice.provider]?.contextWindow;
       model = {
-        provider: "codex-cli",
+        provider: choice.provider,
         model: choice.model,
         python,
         worker,

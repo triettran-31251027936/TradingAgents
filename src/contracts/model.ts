@@ -95,7 +95,8 @@ export const PROVIDER_IDS = [
   "openrouter",
   "openai-compatible",
   "codex-cli",
-] as const satisfies readonly (HostedProvider | "chatgpt" | "openai-compatible" | "codex-cli")[];
+  "agy-cli",
+] as const satisfies readonly (HostedProvider | "chatgpt" | "openai-compatible" | "codex-cli" | "agy-cli")[];
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /** How much a model reasons, least first; `provider-default` leaves it to the provider. */
@@ -129,7 +130,7 @@ export type RouteName = { provider: ProviderId; model: string; reasoning?: Reaso
 /** The model a run uses and how to reach it, as the settings resolved it. */
 export type ModelRoute =
   | {
-      provider: "codex-cli";
+      provider: "codex-cli" | "agy-cli";
       model: string;
       python: string;
       worker: string;

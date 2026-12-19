@@ -98,24 +98,26 @@ function isReady(facts: SetupFacts, provider: ProviderId): boolean {
  * those to connect ("Connect"); a first setup marks the one it recommends.
  */
 function providerOptions(facts: SetupFacts, setup: "first" | "login" | "model"): PickerOption[] {
-  return PROVIDER_IDS.filter((provider) => provider !== "codex-cli").map((provider) => {
-    const note =
-      setup === "model" && facts.current?.provider === provider
-        ? message("setup.current")
-        : isReady(facts, provider)
-          ? message(provider === "chatgpt" ? "setup.signedIn" : "setup.ready")
-          : setup === "first" && provider === RECOMMENDED
-            ? message("setup.recommended")
-            : setup === "model"
-              ? message("setup.connect")
-              : undefined;
-    return {
-      id: provider,
-      label: PROVIDER_LABELS[provider],
-      detail: message(`setup.about.${provider}` as "setup.about.openai"),
-      ...(note ? { note } : {}),
-    };
-  });
+  return PROVIDER_IDS.filter((provider) => provider !== "codex-cli" && provider !== "agy-cli").map(
+    (provider) => {
+      const note =
+        setup === "model" && facts.current?.provider === provider
+          ? message("setup.current")
+          : isReady(facts, provider)
+            ? message(provider === "chatgpt" ? "setup.signedIn" : "setup.ready")
+            : setup === "first" && provider === RECOMMENDED
+              ? message("setup.recommended")
+              : setup === "model"
+                ? message("setup.connect")
+                : undefined;
+      return {
+        id: provider,
+        label: PROVIDER_LABELS[provider],
+        detail: message(`setup.about.${provider}` as "setup.about.openai"),
+        ...(note ? { note } : {}),
+      };
+    },
+  );
 }
 
 /** A model option: its name, the current, default or fast one marked, its family as its group, with its window, price and levels as the detail. */

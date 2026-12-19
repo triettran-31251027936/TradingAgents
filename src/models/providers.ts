@@ -100,7 +100,7 @@ const openAICompatible: ProviderDefinition<Extract<ModelRoute, { provider: "open
   limits: () => ({}),
 };
 
-const codexCLI: ProviderDefinition<Extract<ModelRoute, { provider: "codex-cli" }>> = {
+const codexCLI: ProviderDefinition<Extract<ModelRoute, { provider: "codex-cli" | "agy-cli" }>> = {
   client: codexCLIClient,
   replayKey: codexCLIReplayKey,
   reportedWindow: async () => undefined,
@@ -142,6 +142,7 @@ export function providerOf(route: ModelRoute): Provider {
   switch (route.provider) {
     case "chatgpt":
       return bound(chatgpt, route);
+    case "agy-cli":
     case "codex-cli":
       return bound(codexCLI, route);
     case "openai-compatible":

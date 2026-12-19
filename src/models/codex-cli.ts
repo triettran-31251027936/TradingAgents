@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { JsonValue, ModelClient, ModelRequest, ModelRoute, Usage } from "../contracts/index.js";
 
-type Route = Extract<ModelRoute, { provider: "codex-cli" }>;
+type Route = Extract<ModelRoute, { provider: "codex-cli" | "agy-cli" }>;
 
 const counter = z.number().int().nonnegative();
 const reply = z.union([
@@ -43,7 +43,7 @@ const FORWARD_ENV = [
 
 export function codexCLIReplayKey(route: Route) {
   const transport = createHash("sha256").update(route.worker).digest("hex");
-  return `codex-cli:${transport}:${route.model}`;
+  return `${route.provider}:${transport}:${route.model}`;
 }
 
 async function callWorker(
@@ -52,7 +52,12 @@ async function callWorker(
   signal?: AbortSignal,
 ): Promise<z.infer<typeof reply>> {
   const env = Object.fromEntries(FORWARD_ENV.map((name) => [name, process.env[name]]));
-  const input = JSON.stringify({ model: route.model, reasoning: route.reasoning, request });
+  const input = JSON.stringify({
+    provider: route.provider,
+    model: route.model,
+    reasoning: route.reasoning,
+    request,
+  });
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = execFile(
       route.python,
@@ -80,8 +85,8 @@ export function codexCLIClient(route: Route): ModelClient {
               kind: "provider",
               message:
                 output.error === "timeout"
-                  ? "Codex CLI did not return before the time limit."
-                  : "Codex CLI inference failed. Check the local CLI sign-in and model access.",
+                  ? "CLI did not return before the time limit."
+                  : "CLI inference failed. Check the local CLI sign-in and model access.",
               retryable: false,
             },
           };
