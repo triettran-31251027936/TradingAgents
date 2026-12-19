@@ -195,6 +195,7 @@ def artifacts(folder, quant, runtime, usage, store, report_id):
             "insider_dealings": quant.get("insider_dealings", {}),
             "domestic_social": quant.get("domestic_social", {}),
             "news_coverage": quant.get("news_coverage", {}),
+            "bid_news": [row for row in quant.get("news", ()) if row.get("issuer_detail")],
             "issuer_news": [row for row in quant.get("news", ()) if row.get("source") == "Petrolimex"],
             "supplemental_news": [row for row in quant.get("news", ()) if row.get("source") in {"CafeF", "VinFast"}],
             "market_news": quant.get("market_news", {}),
@@ -627,6 +628,14 @@ def append_evidence(path, ticker, state, settings, result, *, html=True):
                 + f"Trạng thái: {cell(news_coverage.get('status'))}; chạm giới hạn: {cell(news_coverage.get('limit_reached'))}. "
                 + cell(news_coverage.get("coverage") or "Mẫu tiêu đề và tóm tắt trong phạm vi nguồn.") + "\n"
             )
+            if documents := q.get("bid_news"):
+                text += "\n### Công bố gốc đối chiếu với tin BID\n\n"
+                for row in documents:
+                    doc = row["issuer_detail"]
+                    text += (
+                        f"- [BIDV · {doc['published']} · trang {doc['page']}]({row['url']}) "
+                        f"{cell(doc['summary'])}\n"
+                    )
             if supplemental := q.get("supplemental_news"):
                 text += "\n### Tin bổ sung được dùng trong phân tích\n\n"
                 for row in supplemental:

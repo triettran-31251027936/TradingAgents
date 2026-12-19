@@ -46,6 +46,8 @@ PUBLIC_FIELDS = (
     "filings_catalog",
     "stock_actions",
     "relative_valuation",
+    "issuer_outlook",
+    "bank_screen",
     "sources",
     "metrics",
     "company_profile",
@@ -222,6 +224,24 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
             (f" Use comps for {ticker} with {names}. " if peers.get("status") == "available" else "")
             + " Pass this same-session peer sample to Equity. Use only supported multiples. "
             "Treat any issuer-based ratios as research-only. " + peer_report(peers)
+        )
+    if any(row.get("issuer_detail") for row in quant.get("news", ())):
+        question += (
+            " Read the matched BIDV disclosures via article for the IDs returned by issuer news. "
+            "Treat the filing and SSC acknowledgment as one distribution. Distinguish BIDC asset "
+            "transfers from insider trades. Separate the document date from the feed date."
+        )
+    if ticker == "BID.VN" and quant.get("issuer_outlook"):
+        question += (
+            " Use estimates if available. Send Equity the dated broker sample and scheduled release. "
+            "Never treat the sample as consensus or compare unadjusted pre-dividend targets to the close."
+        )
+    screen = quant.get("bank_screen") or {}
+    if screen.get("members") and screen.get("latest_fiscal_year"):
+        question += (
+            f" Use screen for financials, Pretax Profit, fiscal year {screen['latest_fiscal_year']}, "
+            "top 19. Send the company's position and coverage to Equity as a historical comparison "
+            "within the VNFIN SELECT bank sample only."
         )
     engine_python = ENGINE_ROOT / ".venv/bin/python"
     inherited = ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "LC_ALL", "DEEPSEEK_API_KEY")

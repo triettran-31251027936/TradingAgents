@@ -38,7 +38,7 @@ VIETCAP_HEADERS = {
     "Referer": "https://trading.vietcap.com.vn/",
 }
 FINANCE = "https://iq.vietcap.com.vn/api/iq-insight-service/v1/company"
-VERSION = 96
+VERSION = 97
 PORTFOLIO_COVERAGE_VERSION = 2
 VERIFIED_SNAPSHOT_PREFIX = "Verified canonical VN snapshot (same source as other VN tools):\n"
 LOCK = threading.Lock()
@@ -1677,7 +1677,9 @@ def load(
         }
         if not prices_only and ticker == "BID":
             from desktop.bank_equity import evidence as bank_equity_evidence
+            from desktop.company_news import bid_disclosures
 
+            bundle["sources"].extend(bid_disclosures(bundle["news"], asof, cache_dir))
             stock_actions.attach_issuer_basis(bundle, cache_dir)
             bundle["bank_equity"] = bank_equity_evidence(bundle)
         if not prices_only:

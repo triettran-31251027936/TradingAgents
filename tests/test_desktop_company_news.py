@@ -108,3 +108,29 @@ def test_news_timeout_reuses_the_same_window_observation_and_marks_partial(tmp_p
     source, = merged["supplemental_sources"]
     assert len(attempts) == 2 and items == [row] and merged["status"] == "partial"
     assert source["cached_observed_at"] == "2026-12-03T10:00:00+07:00" and "ReadTimeout" in source["warnings"]
+
+
+def test_bid_disclosure_needs_matching_feed_day_headline_and_pdf(tmp_path, monkeypatch):
+    from desktop import issuer_governance
+
+    row = {"id": 12264603, "published": "2026-12-15T14:12:35",
+           "headline": "BID: CBTT giao dịch với bên có liên quan BIDC"}
+    seen = []
+
+    def reject(doc, *args, **kwargs):
+        seen.append(doc)
+        raise ValueError("edition changed")
+
+    monkeypatch.setattr(issuer_governance, "verified_document", reject)
+    load = news.bid_disclosures
+    assert not list(load([row], "2026-12-14", tmp_path))
+    assert not list(load([{**row, "headline": "Other"}], "2026-12-15", tmp_path))
+    assert not list(load([{**row, "published": "2026-12-14"}], "2026-12-15", tmp_path))
+    assert seen == []
+    assert not list(load([row], "2026-12-15", tmp_path))
+    assert len(seen) == 1 and "issuer_detail" not in row
+    monkeypatch.setattr(issuer_governance, "verified_document", lambda *args, **kwargs: None)
+    receipt, = load([row], "2026-12-15", tmp_path)
+    assert row["url"] == receipt["url"] + "#page=1"
+    assert row["issuer_detail"]["event_type"] == "related_party_transaction"
+    assert row["issuer_detail"]["figures"] == {}

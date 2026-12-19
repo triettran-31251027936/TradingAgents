@@ -252,3 +252,57 @@ def supplement(session, ticker, cutoff, articles, coverage, *, cache_dir=None):
         "limit_reached": coverage["limit_reached"] or len(articles) > limit,
         "supplemental_sources": receipts,
     }, sources
+
+
+def bid_disclosures(rows, asof, cache_dir):
+    """Match issuer documents to retained news IDs, not to a fuzzy company name."""
+    from desktop.issuer_governance import verified_document
+    from desktop.stock_actions import BID_RESULT
+
+    documents = {
+        12264401: {
+            **{k: BID_RESULT[k] for k in ("url", "sha256", "published", "page")},
+            "headline_prefix": "BID: Báo cáo kết quả đợt phát hành cổ phiếu để trả cổ tức",
+            "feed_date": "2026-12-15", "event_date": "2026-12-14", "event_type": "dividend",
+            "summary": "Thông báo 11343 của BIDV ghi nhận 9.175.440.719 cổ phiếu có quyền biểu quyết sau phát hành, không có cổ phiếu quỹ.",
+            "figures": {"Cổ phiếu trước phát hành": BID_RESULT["before"],
+                        "Cổ phiếu phân phối": BID_RESULT["distributed"],
+                        "Cổ phiếu có quyền biểu quyết sau phát hành": BID_RESULT["outstanding"]},
+        },
+        12264603: {
+            "url": "https://bidv.com.vn/wps/wcm/connect/d5751f86-e17f-4149-930e-37769824bff4/20261215%2B-%2BBID%2B-%2BGiao%2Bdich%2Bvoi%2Bben%2Bco%2Blien%2Bquan%2BBIDC.pdf?MOD=AJPERES",
+            "sha256": "efe9dd4b2ca12492b8196cd37603fd0d6fcc7c8e38988492d41be0b65e4abb49",
+            "headline_prefix": "BID: CBTT giao dịch với bên có liên quan BIDC",
+            "published": "2026-12-15", "feed_date": "2026-12-15", "page": 1,
+            "event_date": "2026-12-14", "event_type": "related_party_transaction",
+            "summary": "Quyết định 1475 của HĐQT BIDV thông qua việc chuyển nhượng tài sản và chuyển giao quyền, nghĩa vụ với công ty con BIDC. Đây là giao dịch giữa hai tổ chức, chưa có căn cứ ghi nhận giao dịch cổ phiếu của người nội bộ.",
+            "figures": {},
+        },
+        12267735: {
+            "url": "https://bidv.com.vn/wps/wcm/connect/bb5acc66-d740-4199-8479-50ee7a448111/20261216%2B-%2BBID%2B-%2BCBTT%2BVB12406%2Bcua%2BUBCKNN.pdf?MOD=AJPERES",
+            "sha256": "f7290eceb52a2410b59d5bfe03b4f89a41579a8148976071941e2776fbf496f9",
+            "headline_prefix": "BID: Thông báo nhận được Văn bản của UBCKNN về báo cáo kết quả đợt phát hành",
+            "published": "2026-12-16", "feed_date": "2026-12-17", "page": 3,
+            "event_date": "2026-12-15", "event_type": "regulation",
+            "summary": "Văn bản 12406 của UBCKNN ghi nhận báo cáo kết quả phân phối. BIDV còn phải làm thủ tục đăng ký, lưu ký và niêm yết bổ sung. Văn bản này chưa xác nhận cổ phiếu về tài khoản.",
+            "figures": {"Cổ phiếu phân phối": 1_397_211_246},
+        },
+    }
+    for row in rows:
+        doc = documents.get(row.get("id"))
+        if (
+            not doc or not row["headline"].startswith(doc["headline_prefix"])
+            or not doc["published"] <= row["published"][:10] == doc["feed_date"] <= asof
+        ):
+            continue
+        try:
+            verified_document(doc, cache_dir, max_bytes=6_000_000)
+        except SOURCE_ERRORS:
+            continue
+        row.update(
+            source="BIDV", issuer_detail=doc, feed_url=row.get("url"),
+            url=f"{doc['url']}#page={doc['page']}", summary=doc["summary"],
+            coverage="Selected facts from the cited issuer PDF, matched to a Vietcap headline.",
+        )
+        yield {"name": doc["headline_prefix"], "status": "verified",
+               **{key: doc[key] for key in ("url", "sha256", "published")}}
