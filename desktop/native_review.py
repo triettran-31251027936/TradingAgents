@@ -252,6 +252,16 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
             return read_research(log, question)
 
 
+def signal_summary(signal, execution):
+    """Keep the model direction visible when the local account cannot act."""
+    return (
+        f"**Tín hiệu nghiên cứu** · {signal.action}\n\n"
+        f"**Ý định giao dịch ảo** · {execution.action} · {execution.quantity} cổ phiếu. "
+        "Mọi đề xuất cần được duyệt riêng trước khi thực hiện.\n\n"
+        f"{execution.rationale}\n\n"
+    )
+
+
 def execution_intent(signal, quant, book):
     """Translate the explicit action into a feasible local quantity without sharing the book."""
     side, price, fraction = signal.action, signal.limit_price, signal.allocation_fraction
@@ -338,7 +348,7 @@ def review(quant, research, cfg, *, model, spec, book=None, emit=None):
     )
     runtime.account_metrics = account_evidence(quant, book)
     runtime.decision = decision.model_dump(mode="json")
-    state["final_trade_decision"] = render_pm_decision(decision)
+    state["final_trade_decision"] = signal_summary(signal, decision.execution) + render_pm_decision(decision)
     state["final_rating"] = decision.rating.value
     return state, signal, runtime
 
