@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { z } from "zod";
+import { indicatorsOf } from "../../compute/indicators.js";
 import { addDays, isCalendarDate } from "../../contracts/index.js";
 import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement } from "../capabilities.js";
 import { DataError } from "../errors.js";
@@ -294,6 +295,64 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
+      technicals: {
+        async latest(symbol) {
+          const { instrument, bars, price_basis } = instrumentFor(symbol);
+          const last = bars.at(-1);
+          if (!last || bars.length < 2) return fail("no_data", "At least two completed bars are needed.");
+          const { columns } = indicatorsOf(
+            {
+              dates: bars.map((b) => b.date),
+              closes: bars.map((b) => b.close),
+              highs: bars.map((b) => b.high),
+              lows: bars.map((b) => b.low),
+            },
+            [
+              { name: "sma" },
+              { name: "ema", periods: [10, 50] },
+              { name: "macd" },
+              { name: "rsi" },
+              { name: "bollinger" },
+              { name: "atr" },
+              { name: "atr", periods: [5] },
+              { name: "adx" },
+              { name: "roc", periods: [1] },
+            ],
+            bars.length - 1,
+          );
+          const value = (key: string) => columns[key]?.at(-1) ?? null;
+          const compare = (a: number | null, b: number | null) =>
+            a === null || b === null || a === b ? null : a > b ? "above" : "below";
+          const fast = value("sma_50"),
+            slow = value("sma_200");
+          return {
+            instrument,
+            through: last.date,
+            last_value: { value: last.close, date: last.date },
+            window: { bars: bars.length },
+            volume_available: bars.some((b) => b.volume > 0),
+            price_basis: `${price_basis} TradingAgents indicators on archived daily bars. Uncomputed indicators are omitted.`,
+            sma_50: fast,
+            sma_200: slow,
+            ema_10: value("ema_10"),
+            ema_50: value("ema_50"),
+            price_vs_sma50: compare(last.close, fast),
+            price_vs_sma200: compare(last.close, slow),
+            sma50_vs_sma200: compare(fast, slow),
+            rsi: value("rsi_14"),
+            macd: value("macd_12_26_9"),
+            macd_signal: value("macd_signal_12_26_9"),
+            macd_histogram: value("macd_histogram_12_26_9"),
+            bb_upper: value("bb_upper_20"),
+            bb_middle: value("bb_middle_20"),
+            bb_lower: value("bb_lower_20"),
+            atr: value("atr_14"),
+            atr_5: value("atr_5"),
+            adx: value("adx_14"),
+            roc: value("roc_1"),
+          };
+        },
+      },
       quotes: {
         quote: async (symbol) => quote(symbol),
         async many(symbols) {

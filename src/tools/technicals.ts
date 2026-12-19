@@ -28,7 +28,7 @@ export function technicalsTool(technicals: Technicals) {
   return defineTool({
     name: "technicals",
     description:
-      "Technical indicators of one US-listed security, futures contract or price series at its latest completed session: RSI, MACD, moving averages, " +
+      "Technical indicators of one supported security, futures contract or price series at its latest completed session: RSI, MACD, moving averages, " +
       "Bollinger bands, ATR, stochastics, ADX and others, each with its definition. Latest session only.",
     kind: "data",
     parallelSafe: true,

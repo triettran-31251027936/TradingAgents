@@ -636,3 +636,26 @@ test("Macro exposes dated bank FX by side, never as an SBV policy rate", async (
     assert.equal((await feed(fault).search("exchange")).length, 0);
   }
 });
+
+test("technical snapshots use full issuer history, preserve warmup and isolate VN-Index", async () => {
+  const fixture = snapshot();
+  fixture.prices = Array.from({ length: 201 }, (_, i) =>
+    bar(new Date(Date.parse(date) - (200 - i) * 86400000).toISOString().slice(0, 10), 10000 + i * 10),
+  );
+  const { technicals } = vietnamSnapshot(fixture).provider.capabilities;
+  const stock = await technicals.latest("BID.VN");
+  assert.equal(stock.through, date);
+  assert.equal(stock.window.bars, 201);
+  assert.equal(stock.sma_50, 11755);
+  assert.equal(stock.sma_200, 11005);
+  assert.equal(stock.price_vs_sma200, "above");
+  assert.equal(stock.macd, 70);
+  assert.equal(stock.macd_histogram, 0);
+  assert.equal(stock.rsi, 100);
+  const benchmark = await technicals.latest("VNINDEX.VN");
+  assert.equal(benchmark.sma_50, null);
+  assert.equal(benchmark.rsi, null);
+  assert.equal(benchmark.last_value.value, 1659.55);
+  assert.ok(Math.abs(benchmark.roc - (1659.55 / 1600 - 1) * 100) < 1e-9);
+  await assert.rejects(technicals.latest("VIC.VN"), { kind: "no_data" });
+});
