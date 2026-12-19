@@ -52,6 +52,28 @@ def _row(bundle, symbol, quote_date, quarter):
         pb = None
     if pe and metrics["pe_ttm"]["asof"] != quote_date:
         pe = None
+    basis = proof.get("status")
+    equity_source = (metrics.get("book_value_per_common_share") or {}).get("source")
+    if symbol == "BID" and not any((pb, pe)) and list(quarter) == [2026, 3]:
+        from desktop.stock_actions import BID_RESULT
+
+        issuer = (bundle.get("stock_actions") or {}).get("issuer_result") or {}
+        research = issuer.get("research_only") or {}
+        count = BID_RESULT["outstanding"]
+        if (
+            all(issuer.get(k) == v for k, v in BID_RESULT.items())
+            and BID_RESULT["published"] <= quote_date <= bundle["analysis_date"]
+            and research.get("quote_date") == quote_date and research.get("close_vnd") == price
+            and research.get("market_cap_vnd") == count * price
+            and proof.get("post_rights_basis_verified") is False
+            and (book := _positive(metrics, "equity_parent_end_ttm"))
+            and (profit := _positive(metrics, "net_profit_parent_ttm"))
+            and research.get("parent_equity_q3_vnd") == book
+            and research.get("parent_profit_ttm_q3_vnd") == profit
+        ):
+            basis = "issuer_voting_shares_research_only"
+            equity_source = issuer["url"] + "#page=7"
+            pb, pe, bvps = count * price / book, count * price / profit, book / count
     if not any((pb, pe)):
         share_reason = (proof.get("registered_share_reconciliation") or {}).get("reason")
         if share_reason == "VSDC count differs from current broker issued/market-cap share counts":
@@ -60,8 +82,8 @@ def _row(bundle, symbol, quote_date, quarter):
     return {
         "ticker": symbol, "group": BANKS[symbol], "price_vnd": price, "pb": pb, "pe_ttm": pe,
         "bvps_vnd": bvps, "roe_ttm": _positive(metrics, "roe_ttm"),
-        "quote_source": anchor.get("source_url"), "valuation_basis": proof.get("status"),
-        "equity_source": (metrics.get("book_value_per_common_share") or {}).get("source"),
+        "quote_source": anchor.get("source_url"), "valuation_basis": basis,
+        "equity_source": equity_source,
         "source_receipts": [
             item for item in bundle.get("sources", ())
             if item.get("name") in {"income", "balance", "company_details", "VSDC registered-share history"}
@@ -149,6 +171,11 @@ def report(result):
     for row in (target, *result["peers"]):
         ticker = f"[{row['ticker']}]({row['quote_source']})" if row.get("quote_source") else row["ticker"]
         text += f"| {ticker} | {row['group']} | {fmt(row['pb'])} | {fmt(row['pe_ttm'])} | {fmt(row['roe_ttm'], 'percent')} |\n"
+    if target.get("valuation_basis") == "issuer_voting_shares_research_only":
+        text += (
+            f"\nBID dùng [số cổ phiếu có quyền biểu quyết do BIDV công bố]({target['equity_source']}) "
+            "để so sánh định giá. Số đăng ký VSDC chưa thay đổi.\n"
+        )
     if result["excluded"]:
         text += "\n" + "\n".join(f"- {symbol} · {reason}" for symbol, reason in result["excluded"].items()) + "\n"
     if result["status"] != "available":

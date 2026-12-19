@@ -137,3 +137,19 @@ def test_issuer_block_rejects_conflicts(tmp_path, monkeypatch, field):
     result = q["stock_actions"].get("issuer_result", {})
     assert "research_only" not in result
     assert bool(result) == (field not in {"date", "pdf"})
+
+
+def test_bid_issuer_multiples_can_initiate_peer_research_without_unlocking_trades(tmp_path, monkeypatch):
+    from desktop.relative_valuation import _row
+
+    monkeypatch.setattr(stock_actions, "verified_document", lambda *args, **kwargs: None)
+    q = _issuer_snapshot()
+    q["valuation_reconciliation"]["statement_ttm_end"] = [2026, 3]
+    stock_actions.attach_issuer_basis(q, tmp_path)
+    row = _row(q, "BID", "2026-12-18", [2026, 3])
+    assert row["valuation_basis"] == "issuer_voting_shares_research_only"
+    assert row["pb"] == pytest.approx(228009701867150 / 197163322000000)
+    assert q["metrics"]["pb"]["value"] is None
+    q["stock_actions"]["issuer_result"]["outstanding"] += 1
+    with pytest.raises(ValueError):
+        _row(q, "BID", "2026-12-18", [2026, 3])

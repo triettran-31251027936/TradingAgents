@@ -45,6 +45,7 @@ PUBLIC_FIELDS = (
     "statements",
     "filings_catalog",
     "stock_actions",
+    "relative_valuation",
     "sources",
     "metrics",
     "company_profile",
@@ -212,6 +213,16 @@ def run_native(quant, binary, profile, *, model, filing_cache=None):
                 " Pass this verified issuer disclosure to Quant, Equity and Risk. Cite the linked page. "
                 "Keep issuer-based multiples separate from registered balances. " + summary
             )
+    peers = quant.get("relative_valuation") or {}
+    if peers.get("target") and peers.get("peers"):
+        from desktop.relative_valuation import report as peer_report
+
+        names = ", ".join(row["ticker"] + ".VN" for row in peers["peers"])
+        question += (
+            (f" Use comps for {ticker} with {names}. " if peers.get("status") == "available" else "")
+            + " Pass this same-session peer sample to Equity. Use only supported multiples. "
+            "Treat any issuer-based ratios as research-only. " + peer_report(peers)
+        )
     engine_python = ENGINE_ROOT / ".venv/bin/python"
     inherited = ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "LC_ALL", "DEEPSEEK_API_KEY")
     with TemporaryDirectory(prefix="tradingagents-native-review-") as directory:
