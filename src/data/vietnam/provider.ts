@@ -18,7 +18,7 @@ import type {
 } from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
-import { archivedActions, archivedFilings } from "./disclosures.js";
+import { archivedActions, archivedFilings, BID_RESULT } from "./disclosures.js";
 import { bidNoticeSample } from "./insider.js";
 import { archivedMacro } from "./macro.js";
 import { archivedNews } from "./news.js";
@@ -50,6 +50,21 @@ const STATEMENT = z.object({
   years: z.array(ROW),
 });
 const METRIC = z.object({ value: z.unknown(), unit: z.string(), asof: z.string(), status: z.string() });
+const BANK_ROW = z.object({
+  ticker: z.enum(["BID", "CTG", "VCB", "MBB", "TCB", "ACB"]),
+  price_vnd: z.number().positive(),
+  pb: z.number().positive().nullable(),
+  pe_ttm: z.number().positive().nullable(),
+  bvps_vnd: z.number().positive().nullable(),
+  valuation_basis: z.string(),
+});
+const COMPARISON = z.object({
+  status: z.literal("available"),
+  quote_date: DAY,
+  statement_quarter: z.tuple([z.number().int(), z.number().int().min(1).max(4)]),
+  target: BANK_ROW,
+  peers: z.array(BANK_ROW).min(3).max(5),
+});
 const SNAPSHOT = z.object({
   ticker: z.string().regex(/^[A-Z0-9]{2,12}\.VN$/),
   company_name: z.string().max(300),
@@ -66,6 +81,7 @@ const SNAPSHOT = z.object({
   filings_catalog: z.unknown().optional(),
   filing_excerpts: z.unknown().optional(),
   stock_actions: z.unknown().optional(),
+  relative_valuation: z.unknown().optional(),
   post_rights_basis_verified: z.boolean().optional(),
   insider_dealings: z.unknown().optional(),
   share_registry: z.unknown().optional(),
@@ -301,6 +317,55 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     snapshot.prices.at(-1)?.date ?? null,
     verifyIssuer,
   );
+  const sample = COMPARISON.safeParse(snapshot.relative_valuation);
+  const latest = snapshot.prices.at(-1);
+  const comparison =
+    sample.success &&
+    `${sample.data.target.ticker}.VN` === snapshot.ticker &&
+    sample.data.quote_date === latest?.date &&
+    sample.data.target.price_vnd === latest.close &&
+    new Set([sample.data.target, ...sample.data.peers].map((x) => x.ticker)).size ===
+      sample.data.peers.length + 1
+      ? sample.data
+      : undefined;
+  const issuer = z
+    .object({
+      issuer_result: BID_RESULT.extend({
+        research_only: z.object({
+          quote_date: DAY,
+          close_vnd: z.number().positive(),
+          market_cap_vnd: z.number().positive(),
+          parent_equity_q3_vnd: z.number().positive(),
+          parent_profit_ttm_q3_vnd: z.number().positive(),
+        }),
+      }),
+    })
+    .safeParse(snapshot.stock_actions);
+  const issued = issuer.success ? issuer.data.issuer_result : undefined;
+  const issuerBasis = issued?.research_only;
+  const issuerFacts =
+    issued &&
+    issuerBasis &&
+    corporateActions &&
+    snapshot.post_rights_basis_verified !== true &&
+    snapshot.ticker === "BID.VN" &&
+    snapshot.exchange === "HOSE" &&
+    comparison?.target.valuation_basis === "issuer_voting_shares_research_only" &&
+    comparison.statement_quarter.join("-") === "2026-3" &&
+    issuerBasis.quote_date === comparison.quote_date &&
+    issuerBasis.quote_date >= issued.published &&
+    issuerBasis.close_vnd === comparison.target.price_vnd &&
+    issuerBasis.market_cap_vnd === issuerBasis.close_vnd * issued.outstanding &&
+    comparison.target.pb === issuerBasis.market_cap_vnd / issuerBasis.parent_equity_q3_vnd &&
+    comparison.target.pe_ttm === issuerBasis.market_cap_vnd / issuerBasis.parent_profit_ttm_q3_vnd
+      ? {
+          price_to_book: comparison.target.pb,
+          pe_ratio: comparison.target.pe_ttm,
+          market_cap_price_date: issuerBasis.quote_date,
+          market_cap_basis:
+            "BIDV 11343 voting shares, research only. VSDC balance differs. No settlement inference.",
+        }
+      : undefined;
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
@@ -512,6 +577,29 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
       ...(corporateActions ? { corporateActions } : {}),
       profiles: {
         async profile(symbol) {
+          const parsed = parseInstrument(symbol);
+          const peer =
+            parsed.kind === "security"
+              ? comparison?.peers.find((row) => parsed.id === `${row.ticker}.VN`)
+              : undefined;
+          if (
+            peer &&
+            peer.valuation_basis === "verified_current_inputs" &&
+            comparison &&
+            !(peer.ticker === "BID" && asof >= "2026-12-08") &&
+            (peer.pb === null ||
+              (peer.bvps_vnd !== null && Math.abs(peer.price_vnd / peer.bvps_vnd - peer.pb) < 1e-7))
+          ) {
+            return {
+              instrument: { key: parsed.id, currency: "VND", venue: "HOSE" },
+              country: "Vietnam",
+              financial_currency: "VND",
+              price_to_book: peer.pb,
+              pe_ratio: peer.pe_ttm,
+              market_cap_price_date: comparison.quote_date,
+              market_cap_basis: `Vietnamese bank comparison only. Statement quarter ${comparison.statement_quarter.join("-Q")}`,
+            };
+          }
           if (instrumentFor(symbol).instrument !== security)
             fail("no_data", "An index has no issuer profile.");
           const close = quote(symbol).session_date;
@@ -562,6 +650,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
                 }
               : {}),
             ...facts,
+            ...issuerFacts,
           };
         },
       },

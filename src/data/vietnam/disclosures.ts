@@ -48,7 +48,7 @@ const EXTRACT = z.object({
   text: z.string().max(20000),
 });
 // Pin the same page and balance as the desktop's verified 11343/TB-BIDV attachment.
-const BID_RESULT = z.object({
+export const BID_RESULT = z.object({
   url: z.literal(
     "https://bidv.com.vn/wps/wcm/connect/5a3d164f-d24f-4aa3-b39d-5fc19fc6f91a/20261215%2B-%2BBID%2B-%2BCBTT%2BBC11344%2Bket%2Bqua%2Bphat%2Bhanh%2BCP%2Bde%2Btra%2Bco%2Btuc%2Bva%2BTB11343%2Bthay%2Bdoi%2BSL%2BCP.pdf?MOD=AJPERES",
   ),

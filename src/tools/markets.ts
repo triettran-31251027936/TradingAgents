@@ -144,7 +144,37 @@ export function marketsTool(markets: Markets) {
         ...missing,
         ...(answer.more ? ["(the source has more rows than these)"] : []),
       ];
-      const rows = answer.rows.map((row) => oneLine(JSON.stringify(row)));
+      // Vietnamese observations retain source URLs and full release metadata in evidence.
+      // Keep both periods visible without repeating the URLs for every observation.
+      const compact = answer.view === "macro" && typeof answer.summary.archive_cutoff === "string";
+      const observation = z.object({
+        period: z.object({ label: z.string() }),
+        value: NUMBER,
+        status: z.string().nullish(),
+        known_from: z.string().nullish(),
+      });
+      const series = z.object({
+        key: z.string().startsWith("vn."),
+        name: z.string(),
+        unit: UNIT,
+        latest: observation,
+        previous: observation.nullable(),
+        missing: z.array(z.unknown()),
+      });
+      const describe = (x: z.infer<typeof observation>) =>
+        `${x.period.label} = ${x.value ?? "n/a"} (${x.status ?? "status unknown"}, ${x.known_from ? `known from ${x.known_from}` : "release date unverified"})`;
+      if (compact)
+        head.push(
+          "Full periods, source links and missing observations are retained in rows. Check units per series.",
+        );
+      const rows = answer.rows.map((row) => {
+        const parsed = compact ? series.safeParse(row) : undefined;
+        if (!parsed?.success) return oneLine(JSON.stringify(row));
+        const r = parsed.data;
+        return oneLine(
+          `${r.key} · ${r.name} [${r.unit?.kind ?? "unit unknown"}] ${describe(r.latest)}${r.previous ? `, previous ${describe(r.previous)}` : ""}${r.missing.length ? `, missing periods ${r.missing.length}` : ""}`,
+        );
+      });
       return [
         ...head,
         ...shownOf(rows, roomIn(room, head, tail), id ? referenceTo(id, "rows") : undefined),

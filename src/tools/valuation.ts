@@ -319,6 +319,8 @@ export function compsTool(profiles: Profiles) {
           : [],
       );
       const notes: string[] = [];
+      const basis = first.value.data.market_cap_basis;
+      if (typeof basis === "string" && basis.startsWith("BIDV 11343")) notes.push(basis);
       const multipleOf = (data: Record<string, unknown>, multiple: Multiple) => {
         const value = data[multiple];
         return typeof value === "number" && Number.isFinite(value) ? value : null;

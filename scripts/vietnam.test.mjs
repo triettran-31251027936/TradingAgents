@@ -728,3 +728,36 @@ test("the routed stock notice discloses only the matching issuer outcome after p
   q.stock_actions.issuer_result.outstanding++;
   assert.doesNotMatch(await read(), /11343/);
 });
+
+test("native comps uses same-session bank profiles and never fabricates their quotes", async () => {
+  const q = snapshot();
+  const bank = (ticker, pb) => ({
+    ticker,
+    pb,
+    pe_ttm: 8,
+    price_vnd: 29900,
+    bvps_vnd: 29900 / pb,
+    valuation_basis: "verified_current_inputs",
+  });
+  q.relative_valuation = {
+    status: "available",
+    quote_date: date,
+    statement_quarter: [2026, 3],
+    target: bank("BID", 1.18),
+    peers: [bank("CTG", 1.2), bank("TCB", 1.3), bank("VCB", 1.6)],
+  };
+  const read = () => route({ vietnam: vietnamSnapshot(q).provider }).capabilities;
+  const c = read();
+  const tool = DATA_TOOLS.find((t) => t.name === "comps").make(c);
+  const { payload } = await tool.run(
+    { symbol: "BID.VN", peers: ["CTG.VN", "TCB.VN", "VCB.VN"] },
+    { signal: new AbortController().signal },
+  );
+  assert.equal(payload.rows.find((row) => row.multiple === "price to book").median, 1.3);
+  await assert.rejects(c.quotes.quote("CTG.VN"), { kind: "no_data" });
+  q.relative_valuation.quote_date = "2026-12-03";
+  await assert.rejects(read().profiles.profile("TCB.VN"), { kind: "no_data" });
+  q.relative_valuation.quote_date = date;
+  q.relative_valuation.peers[1].bvps_vnd = 1;
+  await assert.rejects(read().profiles.profile("TCB.VN"), { kind: "no_data" });
+});
