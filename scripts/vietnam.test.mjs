@@ -590,3 +590,15 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("BID archives must reconcile the post-dividend share count before exposing multiples", async () => {
+  const input = snapshot();
+  input.analysis_date = "2026-12-08";
+  input.prices.push(bar(input.analysis_date, 24500));
+  input.metrics.pe_ttm.asof = input.metrics.pb.asof = input.analysis_date;
+  const profile = () => vietnamSnapshot(input).provider.capabilities.profiles.profile("BID.VN");
+  assert.equal((await profile()).pe_ratio, undefined);
+  assert.equal((await profile()).price_to_book, undefined);
+  input.post_rights_basis_verified = true;
+  assert.equal((await profile()).price_to_book, 1.18);
+});

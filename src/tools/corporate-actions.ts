@@ -13,7 +13,6 @@ const ACTION = z.object({
   action_type: z.string(),
   value: z.number().nullable(),
   unit: z.string().nullable(),
-  cash_basis: z.string().nullable(),
   revised: z.boolean(),
   source_url: z.string().optional(),
   record_date: z.string().optional(),
@@ -53,7 +52,6 @@ export function corporateActionsTool(actions: CorporateActions) {
             action_type: action.action_type,
             value: action.value,
             unit: action.unit,
-            cash_basis: action.cash_basis,
             revised: action.revised,
             ...(action.source_url ? { source_url: action.source_url } : {}),
             ...(action.record_date ? { record_date: action.record_date } : {}),
@@ -77,14 +75,14 @@ export function corporateActionsTool(actions: CorporateActions) {
     render(answer, { id, room }) {
       const head = [
         `${answer.instrument}: corporate actions, newest first${answer.through ? `, through ${answer.through}` : ""}${answer.stale ? " (the source calls it stale)" : ""}`,
-        ...(answer.scope ? [answer.scope] : []),
+        answer.scope ?? "Cash amounts are per share after later splits.",
         ...(answer.actions.length ? [] : ["None reported. That does not establish that there were none."]),
       ];
       const rows = answer.actions.map((action) => {
         const what =
           action.action_type === "split"
             ? `split ${action.value === null ? "ratio not given" : `${action.value} shares for each 1`}`
-            : `${action.action_type} ${action.value === null ? "amount not given" : `${action.value} ${action.unit ?? ""}`.trimEnd()}${action.cash_basis ? ` (${action.cash_basis.replaceAll("_", " ")})` : ""}`;
+            : `${action.action_type} ${action.value === null ? "amount not given" : `${action.value} ${action.unit ?? ""}`.trimEnd()}`;
         return [
           `${action.ex_date}: ${what}`,
           action.record_date && `record date ${action.record_date}`,

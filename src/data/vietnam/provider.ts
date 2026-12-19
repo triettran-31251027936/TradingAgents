@@ -56,6 +56,7 @@ const SNAPSHOT = z.object({
   filings_catalog: z.unknown().optional(),
   filing_excerpts: z.unknown().optional(),
   stock_actions: z.unknown().optional(),
+  post_rights_basis_verified: z.boolean().optional(),
   insider_dealings: z.unknown().optional(),
   share_registry: z.unknown().optional(),
   news: z.unknown().optional(),
@@ -335,6 +336,14 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
           } as const;
           const facts = Object.fromEntries(
             Object.entries(observed).flatMap(([field, [metric, unit]]) => {
+              // Older BID archives can combine a post-dividend quote with the pre-dividend registry.
+              if (
+                snapshot.ticker === "BID.VN" &&
+                asof >= "2026-12-08" &&
+                snapshot.post_rights_basis_verified !== true &&
+                field !== "dividend_yield"
+              )
+                return [];
               const entry = snapshot.metrics[metric];
               return entry?.status === "available" &&
                 entry.asof === close &&
@@ -349,7 +358,6 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
             instrument: security,
             financial_currency: "VND",
             country: "Vietnam",
-            dataset_status: { refreshed_at: asof },
             ...(verifiedCompany && company.sector ? { sector: company.sector } : {}),
             ...(verifiedCompany
               ? { description: company.description_en || company.description_vi || null }
@@ -381,7 +389,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
                     "no_data",
                     `The retained public-disclosure sample covers ${noticeSample.from} to ${asof}.`,
                   );
-                return { instrument: security, data: [], filings: {}, notice_sample: noticeSample };
+                return { instrument: security, data: [], filings: [], notice_sample: noticeSample };
               },
             },
           }
@@ -401,7 +409,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
           return {
             instrument: security,
             periods: page,
-            succession: { registrants: [], stopsAt: [] },
+            succession: { registrants: [], stop: null },
             next_cursor: pending.length > page.length ? (page.at(-1)?.period_end ?? null) : null,
           };
         },

@@ -29,7 +29,7 @@ const FILING = z.object({
   form: z.string(),
   accession: z.string(),
   filed: z.string().nullable(),
-  accepted_at: z.string(),
+  accepted_at: z.string().nullable(),
   report_date: z.string().nullable(),
   /** The predecessor's CIK, for a filing a predecessor made. */
   predecessor_cik: z.string().nullable(),
@@ -116,7 +116,7 @@ export function filingsTool(filings: Filings) {
             ? `sections: ${filing.sections.join(", ")}`
             : "no sections to read";
         return [
-          `${filing.form} ${filing.accession} filed ${filing.filed} (accepted ${filing.accepted_at})${filing.report_date ? `, period ${filing.report_date}` : ""}${filing.predecessor_cik ? `, by predecessor CIK ${filing.predecessor_cik}` : ""}`,
+          `${filing.form} ${filing.accession} filed ${filing.filed}${filing.accepted_at ? ` (accepted ${filing.accepted_at})` : ""}${filing.report_date ? `, period ${filing.report_date}` : ""}${filing.predecessor_cik ? `, by predecessor CIK ${filing.predecessor_cik}` : ""}`,
           `  ${readable}; ${filing.url}`,
         ].join("\n");
       });
@@ -139,7 +139,7 @@ const SECTION = z.object({
   symbol: z.string(),
   form: z.string(),
   accession: z.string(),
-  accepted_at: z.string(),
+  accepted_at: z.string().nullable(),
   section: z.string(),
   state: z.string().nullable(),
   /** The page's length in characters, as the source counts it. */
@@ -243,7 +243,7 @@ export function filingSectionTool(filings: Filings) {
       };
     },
     render(part) {
-      const head = `${part.form} ${part.accession} (accepted ${part.accepted_at}), section ${part.section}: ${part.state ?? "state not stated"}`;
+      const head = `${part.form} ${part.accession}${part.accepted_at ? ` (accepted ${part.accepted_at})` : ""}, section ${part.section}: ${part.state ?? "state not stated"}`;
       // A by_reference section's content is the filing's own pointer to where the text is.
       const source = [part.source_url, part.text_basis].filter((value): value is string => Boolean(value));
       if (!part.text)

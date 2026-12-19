@@ -99,7 +99,7 @@ export function archivedFilings(
       const page = matching.slice(start, start + limit);
       return {
         instrument,
-        succession: { registrants: [], stopsAt: [] },
+        succession: { registrants: [], stop: null },
         scope: "Selected dated issuer PDFs with indexed pages. Coverage of all issuer filings is unverified.",
         next_cursor: matching.length > start + limit ? `vn-${page[page.length - 1]?.accession}` : null,
         data: page.map((row) => ({
@@ -178,7 +178,6 @@ export function archivedActions(
           published: row.published_at,
           value: row.new_shares / row.existing_shares,
           unit: "new shares per existing share",
-          cash_basis: null,
           revised: false,
           source_url: row.url,
         })),
