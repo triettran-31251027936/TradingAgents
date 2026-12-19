@@ -20,6 +20,7 @@ const ROW = z.object({
   id: z.union([z.string().min(1), z.number().int()]),
   published: z.union([DAY, z.iso.datetime({ offset: true, local: true })]),
   headline: z.string().min(1).max(1000),
+  issuer_detail: z.unknown().optional(),
   summary: z.string().nullish(),
   url: z.string().nullish(),
 });
@@ -34,7 +35,25 @@ function urlOf(raw: string | null | undefined) {
   }
 }
 
-function issuerNews(raw: unknown, rawCoverage: unknown, asof: string) {
+const disclosure = z.object({
+  url: z.url().refine((s) => s.startsWith("https://bidv.com.vn/wps/wcm/connect/")),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  page: z.number().int().positive(),
+  feed_date: DAY,
+  published: DAY,
+  event_date: DAY,
+  headline_prefix: z.string().startsWith("BID: "),
+  event_type: z.enum(["dividend", "regulation", "related_party_transaction"]),
+  summary: z.string().min(1).max(900),
+  figures: z.record(z.string().max(150), z.number().nonnegative()),
+});
+type Receipt = {
+  url?: string | undefined;
+  sha256?: string | undefined;
+  published?: string | undefined;
+  status?: string | undefined;
+};
+function issuerNews(raw: unknown, rawCoverage: unknown, asof: string, receipts: Receipt[]) {
   const feed = FEED.safeParse(rawCoverage);
   const rows = z.array(ROW).safeParse(raw);
   if (!feed.success || !rows.success) return undefined;
@@ -52,21 +71,49 @@ function issuerNews(raw: unknown, rawCoverage: unknown, asof: string) {
   )
     return undefined;
 
+  const details = new Map<string, z.infer<typeof disclosure>>();
   const items = rows.data
-    .map(({ id, published, headline, summary, url }) => ({
-      id: `vn-${createHash("sha256").update(String(id)).digest("hex").slice(0, 24)}`,
-      published_at: published.slice(0, 10),
-      time_kind: "published",
-      title: headline,
-      url: urlOf(url),
-      annotations: { summary: summary?.slice(0, 1200) ?? null },
-    }))
+    .map(({ id, published, headline, summary, url, issuer_detail }) => {
+      const key = `vn-${createHash("sha256").update(String(id)).digest("hex").slice(0, 24)}`;
+      const parsed = disclosure.safeParse(issuer_detail);
+      if (parsed.success) {
+        const d = parsed.data;
+        if (
+          headline.startsWith(d.headline_prefix) &&
+          d.feed_date === published.slice(0, 10) &&
+          d.event_date <= d.published &&
+          d.published <= d.feed_date &&
+          url === `${d.url}#page=${d.page}` &&
+          receipts.some(
+            (r) =>
+              r.status === "verified" &&
+              r.url === d.url &&
+              r.sha256 === d.sha256 &&
+              r.published === d.published,
+          )
+        )
+          details.set(key, d);
+      }
+      const detail = details.get(key);
+      return {
+        id: key,
+        ...(detail ? { publisher: "BIDV (Vietcap feed date)" } : {}),
+        published_at: published.slice(0, 10),
+        time_kind: "published",
+        title: headline,
+        url: issuer_detail && !detail ? null : urlOf(url),
+        annotations: {
+          summary: issuer_detail ? (detail?.summary ?? null) : (summary?.slice(0, 1200) ?? null),
+        },
+      };
+    })
     .sort((a, b) => b.published_at.localeCompare(a.published_at));
   if (new Set(items.map(({ id }) => id)).size !== items.length) return undefined;
   const source = "Vietnam archive issuer headline sample";
 
   return {
     items,
+    details,
     source,
     start_date,
     end_date,
@@ -217,12 +264,53 @@ export function archivedNews(
   rawMarket: unknown,
   asof: string,
   verifyIssuer: (symbol: string) => void,
+  receipts: Receipt[] = [],
 ): Implementation<News> | undefined {
-  const issuer = issuerNews(raw, rawCoverage, asof);
+  const issuer = issuerNews(raw, rawCoverage, asof, receipts);
   const market = marketNews(rawMarket, asof);
   if (!issuer && !market) return undefined;
 
   return {
+    ...(issuer?.details.size
+      ? {
+          async article(id: string) {
+            const doc = issuer.details.get(id),
+              item = issuer.items.find((x) => x.id === id);
+            if (!doc || !item)
+              throw new DataError("no_data", "No verified issuer attachment for this headline ID.", {
+                source: issuer.source,
+              });
+            verifyIssuer("BID.VN");
+            const instruments = ["BID.VN"];
+            return {
+              ...item,
+              publisher: "BIDV",
+              published_at: doc.published,
+              available_at: doc.feed_date,
+              annotations: {
+                summary: `Issuer PDF, page ${doc.page}. Vietcap feed date ${doc.feed_date}. ${doc.summary}`,
+              },
+              instruments,
+              topics: [doc.event_type],
+              events: [
+                {
+                  event_type: doc.event_type,
+                  headline: item.title,
+                  date_stated: doc.event_date,
+                  instruments,
+                },
+              ],
+              figures: Object.entries(doc.figures).map(([metric, value]) => ({
+                metric,
+                value_stated: String(value),
+                period_stated: doc.event_date,
+                instruments,
+              })),
+              quotations: [],
+            };
+          },
+        }
+      : {}),
     async articles({ symbol, query, since, until, limit, after, topic, eventType, sentiment, impact }) {
       const source = symbol ? issuer?.source : market?.source;
       if (!source || topic || eventType || sentiment || impact)

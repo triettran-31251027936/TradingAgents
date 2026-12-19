@@ -202,6 +202,24 @@ export function createEngine(settings: EngineSettings): Engine {
   const tools = offered
     .map(([, tool]) => {
       if (settings.archiveMacroKeys === undefined) return tool;
+      if (tool.name === "article")
+        return {
+          ...tool,
+          description:
+            "Verified issuer PDF details for retained BIDV news IDs with a linked attachment only. Market RSS headlines do not provide full text.",
+        };
+      if (tool.name === "screen")
+        return {
+          ...tool,
+          description:
+            "Screen the archived VNFIN SELECT banks only. Use sector financials and Total Assets, Pretax Profit, Net Profit or Net Interest Income for completed fiscal years, in VND.",
+        };
+      if (tool.name === "estimates")
+        return {
+          ...tool,
+          description:
+            "Individual dated BIDV broker forecasts and scheduled financial statement release, where available. Do not infer consensus.",
+        };
       if (tool.name === "markets")
         return {
           ...tool,

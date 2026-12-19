@@ -18,6 +18,7 @@ import type {
 } from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
+import { archivedBankScreen, archivedOutlook } from "./banks.js";
 import { archivedActions, archivedFilings, BID_RESULT } from "./disclosures.js";
 import { bidNoticeSample } from "./insider.js";
 import { archivedMacro } from "./macro.js";
@@ -77,11 +78,21 @@ const SNAPSHOT = z.object({
   benchmark: z.array(BAR).default([]),
   price_basis: z.object({ description: z.string().max(4000).optional() }),
   statements: z.object({ income: STATEMENT, balance: STATEMENT, cash: STATEMENT }),
-  sources: z.array(z.object({ name: z.string(), url: z.string().optional() })),
+  sources: z.array(
+    z.object({
+      name: z.string(),
+      url: z.string().optional(),
+      sha256: z.unknown().optional(),
+      published: z.unknown().optional(),
+      status: z.unknown().optional(),
+    }),
+  ),
   filings_catalog: z.unknown().optional(),
   filing_excerpts: z.unknown().optional(),
   stock_actions: z.unknown().optional(),
   relative_valuation: z.unknown().optional(),
+  issuer_outlook: z.unknown().optional(),
+  bank_screen: z.unknown().optional(),
   post_rights_basis_verified: z.boolean().optional(),
   insider_dealings: z.unknown().optional(),
   share_registry: z.unknown().optional(),
@@ -295,10 +306,24 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
     };
   }
 
-  const news = archivedNews(snapshot.news, snapshot.news_coverage, snapshot.market_news, asof, (symbol) => {
-    if (instrumentFor(symbol).instrument !== security)
-      fail("no_data", "An index has no issuer headline sample.");
-  });
+  const news = archivedNews(
+    snapshot.news,
+    snapshot.news_coverage,
+    snapshot.market_news,
+    asof,
+    (symbol) => {
+      if (instrumentFor(symbol).instrument !== security)
+        fail("no_data", "An index has no issuer headline sample.");
+    },
+    snapshot.ticker === "BID.VN"
+      ? snapshot.sources.map((s) => ({
+          url: s.url,
+          sha256: String(s.sha256),
+          published: String(s.published),
+          status: String(s.status),
+        }))
+      : [],
+  );
   const macroSeries = archivedMacro(snapshot.domestic_macro, asof);
   function verifyIssuer(symbol: string) {
     if (instrumentFor(symbol).instrument !== security) fail("no_data", "An index has no issuer disclosures.");
@@ -366,6 +391,7 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
             "BIDV 11343 voting shares, research only. VSDC balance differs. No settlement inference.",
         }
       : undefined;
+  const crossSections = archivedBankScreen(snapshot.bank_screen, snapshot.ticker, asof);
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
@@ -575,7 +601,9 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
       ...(macroSeries ? { macroSeries } : {}),
       ...(filings ? { filings } : {}),
       ...(corporateActions ? { corporateActions } : {}),
+      ...(crossSections ? { crossSections } : {}),
       profiles: {
+        ...(snapshot.ticker === "BID.VN" ? archivedOutlook(snapshot.issuer_outlook, asof, verifyIssuer) : {}),
         async profile(symbol) {
           const parsed = parseInstrument(symbol);
           const peer =

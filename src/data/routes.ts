@@ -22,7 +22,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } 
   macroSeries: ["vietnam", "tauric"],
   instruments: ["vietnam", "tauric"],
   syntheses: ["tauric"],
-  crossSections: ["tauric"],
+  crossSections: ["vietnam", "tauric"],
   markets: ["vietnam", "tauric"],
   predictionMarkets: ["polymarket"],
 };

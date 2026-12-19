@@ -761,3 +761,145 @@ test("native comps uses same-session bank profiles and never fabricates their qu
   q.relative_valuation.peers[1].bvps_vnd = 1;
   await assert.rejects(read().profiles.profile("TCB.VN"), { kind: "no_data" });
 });
+
+test("estimates keeps the scheduled release separate, checks receipts, and suppresses stale per-share data", async () => {
+  const q = snapshot();
+  const published = "2026-12-02",
+    sha256 = "a".repeat(64),
+    url = "https://example.com/report.pdf";
+  const entry = {
+    firm: "Sample",
+    published,
+    report_date: published,
+    url,
+    sha256,
+    rating: "Hold",
+    target_vnd: 30000,
+    target_page: 1,
+    table_page: 2,
+    annual: { 2026: { eps_vnd: 100, pretax_profit_vnd: 1000 } },
+    notes: "Sample",
+  };
+  const calendar = {
+    source_url: "https://bidv.com.vn/vn/quan-he-nha-dau-tu/lich-su-kien/",
+    status: "observed",
+    observed_at: `${date}T10:00:00+07:00`,
+    asof: date,
+    sha256,
+    events: [
+      {
+        type: "financial_statements_release",
+        status: "scheduled",
+        scheduled_date: "2027-01-29",
+        fiscal_period: "2026-Q4",
+      },
+    ],
+  };
+  q.issuer_outlook = {
+    calendar,
+    analyst_sample: { status: "available", records: [entry] },
+    sources: [
+      { url, published, sha256, status: "verified" },
+      { url: calendar.source_url, sha256, status: calendar.status, observed_at: calendar.observed_at },
+    ],
+  };
+  const read = () => route({ vietnam: vietnamSnapshot(q).provider });
+  const c = read().capabilities.profiles;
+  assert.equal((await c.analyst("BID.VN")).data.records[0].original_target_vnd, 30000);
+  assert.equal((await c.calendar("BID.VN")).data.earnings.earnings_date, "2027-01-29");
+  await assert.rejects(c.analyst("VIC.VN"), { kind: "no_data" });
+  q.analysis_date = "2026-12-18";
+  assert.equal(read().offersMethod("profiles", "calendar"), false);
+  const row = (await read().capabilities.profiles.analyst("BID.VN")).data.records[0];
+  assert.equal(row.original_target_vnd, undefined);
+  assert.equal(row.annual["2026"].eps_vnd, undefined);
+  assert.equal(row.annual["2026"].pretax_profit_vnd, 1000);
+  entry.published = q.issuer_outlook.sources[0].published = "2026-12-20";
+  assert.equal(read().offersMethod("profiles", "analyst"), false);
+  entry.published = q.issuer_outlook.sources[0].published = published;
+  entry.sha256 = "b".repeat(64);
+  assert.equal(read().offersMethod("profiles", "analyst"), false);
+});
+
+test("financial screen joins bank years, rejects future revisions and never claims whole-sector coverage", async () => {
+  const q = snapshot();
+  const make = (ticker, value) => ({
+    value,
+    period_end: null,
+    unit: "VND",
+    published: "2026-03-31",
+    provider_update: "2026-03-31",
+    source_url: `https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/${ticker}/financial-statement?section=INCOME_STATEMENT`,
+  });
+  const members = {
+    BID: { values: { pretax_profit: { 2025: make("BID", 120), 2024: make("BID", 100) } } },
+    VCB: { values: { pretax_profit: { 2025: { ...make("VCB", 500), provider_update: "2026-12-05" } } } },
+  };
+  q.bank_screen = {
+    asof: date,
+    observed_at: `${date}T09:15:00+07:00`,
+    members,
+    universe: {
+      members: "ACB BID CTG EIB HDB LPB MBB MSB NAB OCB SHB SSB STB TCB TPB VAB VCB VIB VPB".split(" "),
+      sha256: "d55e85721576689a3d21c8c996b3849a157a3081a86d554cf5d6a5e0ff794e71",
+    },
+  };
+  const read = () => route({ vietnam: vietnamSnapshot(q).provider });
+  const tool = DATA_TOOLS.find((t) => t.name === "screen").make(read().capabilities, () => new Date(date));
+  const { payload } = await tool.run(
+    {
+      sector: "financials",
+      line: "Pretax Profit",
+      fiscal_year: 2025,
+      rank_by: "change",
+      top: 19,
+      order: "desc",
+    },
+    { signal: new AbortController().signal },
+  );
+  assert.equal(payload.complete, false);
+  assert.equal(payload.screen.with_value, 1);
+  assert.equal(payload.screen.ranked[0].change_pct, 20);
+  assert.equal(payload.screen.ranked[0].period_end, null);
+  await assert.rejects(
+    read().capabilities.crossSections.financials({
+      sector: "energy",
+      line: "Pretax Profit",
+      fiscalYear: 2025,
+    }),
+    { kind: "unsupported" },
+  );
+  q.bank_screen.universe.members.pop();
+  assert.equal(read().available.has("crossSections"), false);
+});
+
+test("article requires a dated BIDV receipt and a retained issuer news ID", async () => {
+  const q = snapshot();
+  const url = "https://bidv.com.vn/wps/wcm/connect/test.pdf",
+    sha256 = "c".repeat(64);
+  const d = {
+    url,
+    sha256,
+    page: 3,
+    headline_prefix: "BID: Test",
+    event_date: "2026-12-01",
+    published: "2026-12-02",
+    feed_date: "2026-12-03",
+    summary: "Matched PDF",
+    event_type: "regulation",
+    figures: { Shares: 12 },
+  };
+  Object.assign(q.news[0], { headline: "BID: Test", issuer_detail: d, url: `${url}#page=3` });
+  const read = () => route({ vietnam: vietnamSnapshot(q).provider });
+  assert.equal(read().offersMethod("news", "article"), false);
+  q.sources.push({ name: "BIDV", status: "verified", url, sha256, published: d.published });
+  const feed = read().capabilities.news;
+  const rows = (await feed.articles({ symbol: "BID.VN", limit: 2 })).data.articles;
+  const detail = (await feed.article(rows[0].id)).data;
+  assert.equal(detail.available_at, "2026-12-03");
+  assert.equal(detail.published_at, "2026-12-02");
+  assert.equal(detail.figures[0].value_stated, "12");
+  await assert.rejects(feed.article(rows[1].id), { kind: "no_data" });
+  d.published = "2026-12-05";
+  assert.equal(read().offersMethod("news", "article"), false);
+});
