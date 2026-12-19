@@ -177,12 +177,66 @@ function officialUrl(value: string) {
   );
 }
 
+function retailFx(raw: unknown, asof: string): ArchivedSeries[] {
+  const stamp = z.iso.datetime({ offset: true });
+  const parsed = z
+    .object({
+      source_url: z.literal("https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx"),
+      sha256: SHA256,
+      status: z.literal("available"),
+      quote_time: stamp,
+      first_observed_at: stamp,
+      age_seconds: z.number().int().min(0).max(86400),
+      currencies: z.object({
+        USD: z.object({
+          cash_buy: z.number().positive(),
+          transfer_buy: z.number().positive(),
+          sell: z.number().positive(),
+        }),
+      }),
+    })
+    .safeParse(raw);
+  if (!parsed.success) return [];
+  const quote = parsed.data;
+  const date = vietnamDate(quote.quote_time);
+  const known = vietnamDate(quote.first_observed_at);
+  const usd = quote.currencies.USD;
+  if (
+    date > asof ||
+    date < addDays(asof, -1) ||
+    known > asof ||
+    Date.parse(quote.first_observed_at) < Date.parse(quote.quote_time) ||
+    Math.max(usd.cash_buy, usd.transfer_buy) > usd.sell
+  )
+    return [];
+  return (["cash_buy", "transfer_buy", "sell"] as const).map((side) => ({
+    meta: {
+      key: `vn.fx_usd_${side}`,
+      name: `Vietcombank retail USD/VND exchange rate ${side.replaceAll("_", " ")}`,
+      frequency: "archived quote",
+      unit: { kind: "VND per USD" },
+      as_published: { unit: "VND per USD", frequency: "archived quote" },
+    },
+    observations: [
+      {
+        period: { kind: "observation", start: date, label: quote.quote_time },
+        value: usd[side],
+        known_from: known,
+        status: "retail reference",
+        evidence: `Vietcombank at ${quote.quote_time}. Not an SBV central rate or interbank price. ${quote.source_url}`,
+      },
+    ],
+    missing: [],
+  }));
+}
+
 export function archivedMacro(raw: unknown, asof: string): Implementation<MacroSeries> | undefined {
   const parsed = z
     .object({
       asof: DAY,
       series: z.record(z.string(), z.unknown()).optional().default({}),
       monetary_releases: z.unknown().optional(),
+      bank_fx: z.unknown().optional(),
     })
     .safeParse(raw);
   if (!parsed.success || parsed.data.asof !== asof) return undefined;
@@ -247,6 +301,7 @@ export function archivedMacro(raw: unknown, asof: string): Implementation<MacroS
   for (const entry of monetaryBriefings(parsed.data.monetary_releases, asof)) {
     series.set(entry.meta.key, entry);
   }
+  for (const entry of retailFx(parsed.data.bank_fx, asof)) series.set(entry.meta.key, entry);
   if (!series.size) return undefined;
   return {
     async search(query) {

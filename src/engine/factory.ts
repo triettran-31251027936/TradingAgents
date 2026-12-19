@@ -31,7 +31,7 @@ import { pageMax } from "../data/tauric/transport.js";
 import { yahooProvider } from "../data/yahoo/provider.js";
 import { ChatGPTAuth } from "../models/chatgpt-auth.js";
 import { type ProviderDeps, providerOf } from "../models/providers.js";
-import { deepSeekBudget, type Team } from "../models/team.js";
+import { boundedMacro, deepSeekBudget, type Team } from "../models/team.js";
 import { computeTools, DATA_TOOLS, dataTools } from "../tools/catalog.js";
 import type { EvidenceStore } from "../tools/evidence-store.js";
 import { evidenceTool, ToolRegistry } from "../tools/index.js";
@@ -284,7 +284,11 @@ export function createEngine(settings: EngineSettings): Engine {
             return new Map(
               [...specialists].map(([name, model]) => [
                 name,
-                model.provider === "deepseek" ? { ...model, client: budget(model.client) } : model,
+                model.provider === "deepseek"
+                  ? { ...model, client: budget(model.client) }
+                  : name === "macro" && model.provider === "agy-cli"
+                    ? { ...model, client: boundedMacro(model.client) }
+                    : model,
               ]),
             );
           },

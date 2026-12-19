@@ -602,3 +602,32 @@ test("BID archives must reconcile the post-dividend share count before exposing 
   input.post_rights_basis_verified = true;
   assert.equal((await profile()).price_to_book, 1.18);
 });
+
+test("Macro exposes dated bank FX by side, never as an SBV policy rate", async () => {
+  const fixture = snapshot();
+  const fx = {
+    status: "available",
+    quote_time: `${date}T11:00:00+07:00`,
+    first_observed_at: `${date}T11:10:00+07:00`,
+    source_url: "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx",
+    sha256: "a".repeat(64),
+    currencies: { USD: { cash_buy: 25840, transfer_buy: 25870, sell: 26250 } },
+    age_seconds: 600,
+  };
+  function feed(extra) {
+    fixture.domestic_macro.bank_fx = { ...fx, ...extra };
+    return vietnamSnapshot(fixture).provider.capabilities.macroSeries;
+  }
+  assert.equal((await feed().search("exchange")).length, 3);
+  const page = await feed().observations("vn.fx_usd_transfer_buy", { limit: 1 });
+  assert.equal(page.observations[0].value, 25870);
+  assert.match(page.observations[0].evidence, /Not an SBV/);
+  for (const fault of [
+    { age_seconds: 86401 },
+    { first_observed_at: "2026-12-05T00:00:00+07:00" },
+    { status: "stale" },
+    { source_url: official },
+  ]) {
+    assert.equal((await feed(fault).search("exchange")).length, 0);
+  }
+});

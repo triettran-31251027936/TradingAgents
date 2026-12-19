@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { loadSettings, resolvePaths } from "../dist/config/index.js";
 import { readTeam, resolveTeam } from "../dist/config/team.js";
 import { createEngine } from "../dist/engine/index.js";
-import { deepSeekBudget } from "../dist/models/team.js";
+import { boundedMacro, deepSeekBudget } from "../dist/models/team.js";
 
 test("BID evidence reaches the assigned Codex, Neon and DeepSeek specialists", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-local-team-"));
@@ -264,5 +264,30 @@ test("each DeepSeek specialist saves its last budgeted request for a report", as
   assert.ok(seen.every((call) => call.maxOutputTokens === 2048));
   assert.match(seen[2].messages.at(-1).text, /finished specialist report now in at most 256 words/);
   assert.ok(seen.every((call) => call.system.includes("at most 256 words")));
+  assert.equal(request.messages.length, 1);
+});
+
+test("Neon Macro retains evidence but stops requesting more data after two lookup rounds", async () => {
+  const seen = [];
+  const client = boundedMacro({
+    model: "fixture",
+    async *stream(request) {
+      seen.push(request);
+      yield { type: "text", text: "report" };
+    },
+  });
+  const request = {
+    system: "original",
+    messages: [{ role: "user", text: "BID CPI [e3]" }],
+    tools: [{ name: "macro_series" }],
+  };
+  for (let i = 0; i < 3; i++) await Array.fromAsync(client.stream(request));
+  assert.deepEqual(
+    seen.map((x) => x.toolChoice),
+    [undefined, undefined, "none"],
+  );
+  assert.deepEqual(seen[2].tools, []);
+  assert.equal(seen[2].messages[0].text, "BID CPI [e3]");
+  assert.match(seen[2].system, /vn.fx_usd_transfer_buy/);
   assert.equal(request.messages.length, 1);
 });
