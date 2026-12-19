@@ -47,7 +47,22 @@ const EXTRACT = z.object({
   ]),
   text: z.string().max(20000),
 });
+// Pin the same page and balance as the desktop's verified 11343/TB-BIDV attachment.
+const BID_RESULT = z.object({
+  url: z.literal(
+    "https://bidv.com.vn/wps/wcm/connect/5a3d164f-d24f-4aa3-b39d-5fc19fc6f91a/20261215%2B-%2BBID%2B-%2BCBTT%2BBC11344%2Bket%2Bqua%2Bphat%2Bhanh%2BCP%2Bde%2Btra%2Bco%2Btuc%2Bva%2BTB11343%2Bthay%2Bdoi%2BSL%2BCP.pdf?MOD=AJPERES",
+  ),
+  sha256: z.literal("1eeee1789aeb83fcf1bc23ed41f70a3b6fc24b277061829220eb85fb6898ab5f"),
+  published: z.literal("2026-12-15"),
+  page: z.literal(7),
+  before: z.literal(7778229473),
+  distributed: z.literal(1397211246),
+  outstanding: z.literal(9175440719),
+  treasury: z.literal(0),
+  charter_vnd: z.literal(91754407190000),
+});
 const ACTIONS = z.object({
+  issuer_result: z.unknown().optional(),
   status: z.literal("available"),
   records: z
     .array(
@@ -172,6 +187,24 @@ export function archivedActions(
       row.ex_date <= row.record_date,
   );
   if (!actions.length) return undefined;
+  const result = BID_RESULT.safeParse(parsed.data.issuer_result);
+  const issuer =
+    result.success &&
+    result.data.published <= asof &&
+    instrument.key === "BID.VN" &&
+    instrument.venue === "HOSE" &&
+    actions.some(
+      (a) =>
+        a.ex_date === "2026-12-08" &&
+        a.record_date === "2026-12-09" &&
+        a.existing_shares === 1000000 &&
+        a.new_shares === 179636,
+    )
+      ? result.data
+      : undefined;
+  const outcome = issuer
+    ? ` BIDV notice 11343 published ${issuer.published}: ${issuer.before} prior shares plus ${issuer.distributed} actually distributed = ${issuer.outstanding} voting shares, zero treasury shares. This is not proof of VSDC registration or tradability. ${issuer.url}#page=${issuer.page}`
+    : "";
   return {
     async list(symbol) {
       verifyIssuer(symbol);
@@ -189,7 +222,9 @@ export function archivedActions(
         })),
         through,
         stale: null,
-        scope: `Selected stock-dividend notices known by ${asof}. Scheduled dates and entitlement ratios do not establish credited shares, cash distributions or adjusted prices.`,
+        scope:
+          `Selected stock-dividend notices known by ${asof}. Scheduled dates and entitlement ratios do not establish credited shares, cash distributions or adjusted prices.` +
+          outcome,
       };
     },
   };

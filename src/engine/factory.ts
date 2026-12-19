@@ -200,7 +200,22 @@ export function createEngine(settings: EngineSettings): Engine {
     ).map(({ name }) => name),
   );
   const tools = offered
-    .map(([, tool]) => tool)
+    .map(([, tool]) => {
+      if (settings.archiveMacroKeys === undefined) return tool;
+      if (tool.name === "markets")
+        return {
+          ...tool,
+          description:
+            "Vietnam archive only. Use view indices for VN-Index and macro for the last two eligible observations of each retained series. Release dates differ. Other views unavailable.",
+        };
+      if (tool.name === "find_instrument")
+        return {
+          ...tool,
+          description:
+            "Find the archived Vietnamese issuer, VN-Index or retained macro series by name or code. Limited to this snapshot.",
+        };
+      return tool;
+    })
     .filter(({ name }) => !settings.partialArchiveAgents || !unsupported.has(name));
   const hasMarketData = served.has("priceHistory");
   const missing = [...new Set(offered.map(([capability]) => capability))].filter((c) => !served.has(c));

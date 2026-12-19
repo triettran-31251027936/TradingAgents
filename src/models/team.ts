@@ -3,6 +3,8 @@
 
 import type { ModelClient, ModelRoute } from "../contracts/index.js";
 
+import { CALLS } from "../contracts/limits.js";
+
 export type Team = {
   routes: ReadonlyMap<string, ModelRoute>;
   deepseek: { maxRequests: number; maxOutputTokens: number };
@@ -77,7 +79,11 @@ export function archiveMacroGuide(keys?: readonly string[]): string {
   if (!keys) return "";
   const available = keys.filter((key) => /^vn\.[a-z0-9_]+$/.test(key));
   return (
-    "\nOnly these macro_series IDs have eligible observations in this archive: " +
+    `\nCall at most ${CALLS.perStep} tools per step. Vietnam markets supports only indices (VN-Index) and macro where retained. ` +
+    (available.length
+      ? "Use markets view macro once for multiple latest observations, then macro_series for history as needed. "
+      : "") +
+    "Only these macro_series IDs have eligible observations in this archive: " +
     (available.join(", ") || "none") +
     ". Use exact IDs. Report missing series as unavailable without trying aliases or substituting other rates."
   );

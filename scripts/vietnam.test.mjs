@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { route } from "../dist/data/router.js";
 import { vietnamSnapshot } from "../dist/data/vietnam/provider.js";
+import { DATA_TOOLS } from "../dist/tools/catalog.js";
 
 const date = "2026-12-04";
 const official = "https://www.nso.gov.vn/fixture-cpi";
@@ -476,7 +478,7 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
       ? {
           role: "assistant",
           content:
-            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6]. Issuer filings [e7] and their text [e8] accompany the stock notice [e9]. Market headlines [e10] are from one publisher.",
+            "BID closed at VND 29,900 [e1]. Q3 figures were published October 30 [e2]. P/B is 1.18 [e3]. No matching insider notice in the sample [e4]. The archive includes a dividend headline [e5] and CPI reports [e6]. Issuer filings [e7] and their text [e8] accompany the stock notice [e9]. Market headlines [e10] are from one publisher. Technicals [e11], instrument search [e12], VN-Index [e13] and the macro overview [e14] are archived.",
         }
       : {
           role: "assistant",
@@ -496,6 +498,10 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
             }),
             call(8, "corporate_actions", { symbol: "BID.VN" }),
             call(9, "news", { limit: 2 }),
+            call(10, "technicals", { symbol: "BID.VN" }),
+            call(11, "find_instrument", { query: "BIDV" }),
+            call(12, "markets", { view: "indices" }),
+            call(13, "markets", { view: "macro" }),
           ],
         };
     const chunk = (delta, finish_reason = null, usage) => ({
@@ -546,16 +552,23 @@ test("original headless CLI returns BID price, BCTC, news, insider, macro and di
       "corporate_actions",
       "filing_section",
       "filings",
+      "find_instrument",
       "macro_series",
+      "markets",
+      "markets",
       "news",
       "news",
       "ownership",
       "price_history",
       "profile",
       "statements",
+      "technicals",
     ]);
     assert.ok(completed.sources.every(({ source }) => /Trading Agents Vietnam archive/.test(source)));
     const context = JSON.stringify(received.flat());
+    assert.match(context, /VN-Index only/);
+    assert.match(context, /Latest eligible observations by series/);
+    assert.match(context, /RSI\(14, Wilder\)/);
     assert.match(context, /29,900|29900/);
     assert.match(context, /2026-10-30/);
     assert.match(context, /8,350,000,000,000|8350000000000|8.35T/);
@@ -658,4 +671,60 @@ test("technical snapshots use full issuer history, preserve warmup and isolate V
   assert.equal(benchmark.last_value.value, 1659.55);
   assert.ok(Math.abs(benchmark.roc - (1659.55 / 1600 - 1) * 100) < 1e-9);
   await assert.rejects(technicals.latest("VIC.VN"), { kind: "no_data" });
+});
+
+test("routing exposes only archived instruments, dated macro and indices to the data tools", async () => {
+  const q = snapshot();
+  const r = route({ vietnam: vietnamSnapshot(q).provider });
+  const tools = DATA_TOOLS.filter(
+    (t) =>
+      r.available.has(t.capability) &&
+      (!t.anyMethod || t.anyMethod.some((m) => r.offersMethod(t.capability, m))),
+  );
+  assert.deepEqual(
+    DATA_TOOLS.filter((t) => !tools.includes(t)).map((t) => t.name),
+    ["article", "estimates", "tauric_view", "screen", "prediction_markets"],
+  );
+  const c = r.capabilities;
+  assert.deepEqual((await c.instruments.search("CPI", "security")).data, []);
+  assert.equal((await c.instruments.search("CPI", "series")).data[0].key, "series:vn.cpi_yoy");
+  assert.deepEqual((await c.instruments.search("VIC", "security")).data, []);
+  assert.equal((await c.instruments.search("VN-Index", "security")).data[0].key, "VNINDEX.VN");
+  assert.equal((await c.technicals.latest("BID.VN")).data.last_value.value, 29900);
+  const macro = (await c.markets.view("macro")).data;
+  assert.equal(macro.through, null);
+  const cpi = macro.rows.find((row) => row.key === "vn.cpi_yoy");
+  assert.equal(cpi.latest.value, 3.14);
+  assert.equal(cpi.previous.value, 3.12);
+  assert.equal(cpi.latest.known_from, "2026-12-03");
+  assert.equal((await c.markets.view("indices")).data.rows[0].price, 1659.55);
+  await assert.rejects(c.markets.view("central_banks"), { kind: "unsupported" });
+  q.benchmark = [];
+  delete q.domestic_macro;
+  const missing = route({ vietnam: vietnamSnapshot(q).provider });
+  assert.equal(missing.available.has("markets"), false);
+  assert.deepEqual((await missing.capabilities.instruments.search("VNINDEX", "security")).data, []);
+});
+
+test("the routed stock notice discloses only the matching issuer outcome after publication", async () => {
+  const q = snapshot();
+  q.stock_actions.issuer_result = {
+    url: "https://bidv.com.vn/wps/wcm/connect/5a3d164f-d24f-4aa3-b39d-5fc19fc6f91a/20261215%2B-%2BBID%2B-%2BCBTT%2BBC11344%2Bket%2Bqua%2Bphat%2Bhanh%2BCP%2Bde%2Btra%2Bco%2Btuc%2Bva%2BTB11343%2Bthay%2Bdoi%2BSL%2BCP.pdf?MOD=AJPERES",
+    sha256: "1eeee1789aeb83fcf1bc23ed41f70a3b6fc24b277061829220eb85fb6898ab5f",
+    published: "2026-12-15",
+    page: 7,
+    before: 7778229473,
+    distributed: 1397211246,
+    outstanding: 9175440719,
+    treasury: 0,
+    charter_vnd: 91754407190000,
+  };
+  const read = async () =>
+    (await route({ vietnam: vietnamSnapshot(q).provider }).capabilities.corporateActions.list("BID.VN")).data
+      .scope;
+  assert.doesNotMatch(await read(), /9175440719/);
+  q.analysis_date = "2026-12-15";
+  assert.match(await read(), /1397211246.*9175440719.*#page=7/);
+  q.stock_actions.issuer_result.outstanding++;
+  assert.doesNotMatch(await read(), /11343/);
 });

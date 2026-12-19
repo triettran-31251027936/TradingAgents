@@ -6,7 +6,16 @@ import { open } from "node:fs/promises";
 import { z } from "zod";
 import { indicatorsOf } from "../../compute/indicators.js";
 import { addDays, isCalendarDate } from "../../contracts/index.js";
-import type { DailyBars, DataProvider, Instrument, Quote, QuoteBatch, Statement } from "../capabilities.js";
+import type {
+  Capability,
+  DailyBars,
+  DataProvider,
+  Instrument,
+  InstrumentMatch,
+  Quote,
+  QuoteBatch,
+  Statement,
+} from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
 import { archivedActions, archivedFilings } from "./disclosures.js";
@@ -295,6 +304,131 @@ export function vietnamSnapshot(input: unknown): { provider: DataProvider; asof:
   const provider: DataProvider = {
     name: SOURCE,
     capabilities: {
+      instruments: {
+        async search(query, kind) {
+          const fold = (s: string) =>
+            s
+              .normalize("NFD")
+              .replace(/\p{M}/gu, "")
+              .toLowerCase()
+              .replaceAll("đ", "d")
+              .replace(/[^a-z0-9]+/g, " ")
+              .trim();
+          const needle = fold(query.replace(/^(security|series):/i, ""));
+          const matches: InstrumentMatch[] = [];
+          if (!needle) return matches;
+          const priceTools = (bars: Bars): Capability[] =>
+            bars.length >= 2 ? ["quotes", "priceHistory", "technicals"] : ["quotes", "priceHistory"];
+          if (!kind || kind === "security") {
+            const symbol = snapshot.ticker.slice(0, -3);
+            if (
+              [
+                symbol,
+                snapshot.ticker,
+                `${snapshot.exchange}:${symbol}`,
+                snapshot.company_name,
+                ...(symbol === "BID" ? ["BIDV"] : []),
+              ].some((x) => fold(x).includes(needle))
+            ) {
+              const serves = priceTools(snapshot.prices);
+              serves.push("profiles", "statements");
+              if (filings) serves.push("filings");
+              if (corporateActions) serves.push("corporateActions");
+              if (noticeSample) serves.push("ownership");
+              matches.push({ key: snapshot.ticker, name: snapshot.company_name, type: "stock", serves });
+            }
+            if (snapshot.benchmark.length && ["vn index", "vnindex vn"].some((x) => x.includes(needle)))
+              matches.push({
+                key: "VNINDEX.VN",
+                name: "VN-Index",
+                type: "index",
+                serves: priceTools(snapshot.benchmark),
+              });
+          }
+          if (!kind || kind === "series") {
+            for (const meta of (await macroSeries?.search?.("")) ?? []) {
+              if (fold(meta.key).includes(needle) || fold(meta.name).includes(needle))
+                matches.push({
+                  key: `series:${meta.key}`,
+                  name: meta.name,
+                  type: "economic",
+                  serves: ["macroSeries"],
+                });
+            }
+          }
+          return matches.sort(
+            (a, b) =>
+              Number(fold(b.key.replace(/^series:/, "")) === needle) -
+              Number(fold(a.key.replace(/^series:/, "")) === needle),
+          );
+        },
+      },
+      ...(snapshot.benchmark.length || macroSeries
+        ? {
+            markets: {
+              async view(view) {
+                const base = { coverage: null, missing: [], stale: null, more: false };
+                if (view === "indices") {
+                  const last = snapshot.benchmark.at(-1),
+                    prev = snapshot.benchmark.at(-2);
+                  if (!last) return fail("no_data", "No VN-Index close retained.");
+                  return {
+                    ...base,
+                    through: last.date,
+                    summary: {
+                      scope: "VN-Index only. Change from the previous retained close, in points and percent.",
+                    },
+                    rows: [
+                      {
+                        instrument: index.key,
+                        price: last.close,
+                        session: last.date,
+                        previous_session: prev?.date ?? null,
+                        change: prev
+                          ? {
+                              absolute: last.close - prev.close,
+                              percent: 100 * (last.close / prev.close - 1),
+                            }
+                          : null,
+                      },
+                    ],
+                  };
+                }
+                if (view !== "macro")
+                  return fail(
+                    "unsupported",
+                    "Vietnam archives support only indices and macro where available.",
+                  );
+                const rows = [];
+                for (const meta of (await macroSeries?.search?.("")) ?? []) {
+                  const series = await macroSeries?.observations?.(meta.key, { limit: 2 });
+                  const last = series?.observations.at(-1),
+                    prev = series?.observations.at(-2);
+                  if (last)
+                    rows.push({
+                      key: meta.key,
+                      name: meta.name,
+                      unit: meta.unit,
+                      latest: last,
+                      previous: prev ?? null,
+                      missing: series?.coverage?.missing ?? [],
+                    });
+                }
+                if (!rows.length) return fail("no_data", "No eligible domestic macro series.");
+                return {
+                  ...base,
+                  through: null,
+                  summary: {
+                    archive_cutoff: asof,
+                    scope:
+                      "Latest eligible observations by series. Periods and release dates differ. No common observation date.",
+                  },
+                  rows,
+                };
+              },
+            },
+          }
+        : {}),
       technicals: {
         async latest(symbol) {
           const { instrument, bars, price_basis } = instrumentFor(symbol);
