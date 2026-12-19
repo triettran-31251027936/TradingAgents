@@ -73,8 +73,18 @@ export function deepSeekBudget({ maxRequests, maxOutputTokens }: Team["deepseek"
   };
 }
 
+export function archiveMacroGuide(keys?: readonly string[]): string {
+  if (!keys) return "";
+  const available = keys.filter((key) => /^vn\.[a-z0-9_]+$/.test(key));
+  return (
+    "\nOnly these macro_series IDs have eligible observations in this archive: " +
+    (available.join(", ") || "none") +
+    ". Use exact IDs. Report missing series as unavailable without trying aliases or substituting other rates."
+  );
+}
+
 /** Keep the full evidence chain but reserve the third Macro call for synthesis. */
-export function boundedMacro(client: ModelClient): ModelClient {
+export function boundedMacro(client: ModelClient, keys?: readonly string[]): ModelClient {
   let steps = 0;
   return {
     ...client,
@@ -83,7 +93,10 @@ export function boundedMacro(client: ModelClient): ModelClient {
       const system =
         request.system +
         "\nUse supplied evidence before requesting data. Batch missing series in up to two lookup rounds. " +
-        "For bank retail FX use vn.fx_usd_transfer_buy and vn.fx_usd_sell. Distinguish the SBV policy rate. " +
+        (keys
+          ? archiveMacroGuide(keys)
+          : "For bank retail FX use vn.fx_usd_transfer_buy and vn.fx_usd_sell.") +
+        " Distinguish retail FX, deposit rates and the SBV policy rate. " +
         "Give observation dates, stale data and evidence IDs. Never infer a missing rate.";
       yield* client.stream(
         final

@@ -272,6 +272,9 @@ async function main(argv: string[]): Promise<number> {
     metadata: { client: APP_NAME, version: VERSION, model: model.model },
     stillOn: async () => (await loadSettings(process.env, { paths })).sync,
   });
+  const archiveMacroKeys = archive
+    ? ((await archive.provider.capabilities.macroSeries?.search?.("")) ?? []).map(({ key }) => key)
+    : undefined;
   /** What a session on `chosen`'s model runs with: its engine, its window, and where it is copied. */
   const runOn = async (chosen: Settings & { model: ModelRoute }): Promise<RunsOn> => {
     const { model } = chosen;
@@ -292,6 +295,7 @@ async function main(argv: string[]): Promise<number> {
         ...(archive
           ? {
               providers: { vietnam: archive.provider },
+              archiveMacroKeys: archiveMacroKeys ?? [],
               today: new Date(`${archive.asof}T12:00:00+07:00`),
               ...(team ? { partialArchiveAgents: true } : {}),
             }

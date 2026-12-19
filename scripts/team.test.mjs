@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { loadSettings, resolvePaths } from "../dist/config/index.js";
 import { readTeam, resolveTeam } from "../dist/config/team.js";
 import { createEngine } from "../dist/engine/index.js";
-import { boundedMacro, deepSeekBudget } from "../dist/models/team.js";
+import { archiveMacroGuide, boundedMacro, deepSeekBudget } from "../dist/models/team.js";
 
 test("BID evidence reaches the assigned Codex, Neon and DeepSeek specialists", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ta-local-team-"));
@@ -290,4 +290,12 @@ test("Neon Macro retains evidence but stops requesting more data after two looku
   assert.equal(seen[2].messages[0].text, "BID CPI [e3]");
   assert.match(seen[2].system, /vn.fx_usd_transfer_buy/);
   assert.equal(request.messages.length, 1);
+});
+
+test("archive guide distinguishes absent feeds from unrestricted providers and omits unsafe IDs", () => {
+  assert.equal(archiveMacroGuide(undefined), "");
+  assert.match(archiveMacroGuide([]), /none/);
+  const guide = archiveMacroGuide(["vn.credit_yoy", "vn.fake rate"]);
+  assert.match(guide, /vn\.credit_yoy/);
+  assert.doesNotMatch(guide, /fake|vn\.policy_rate/);
 });

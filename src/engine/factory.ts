@@ -31,7 +31,7 @@ import { pageMax } from "../data/tauric/transport.js";
 import { yahooProvider } from "../data/yahoo/provider.js";
 import { ChatGPTAuth } from "../models/chatgpt-auth.js";
 import { type ProviderDeps, providerOf } from "../models/providers.js";
-import { boundedMacro, deepSeekBudget, type Team } from "../models/team.js";
+import { archiveMacroGuide, boundedMacro, deepSeekBudget, type Team } from "../models/team.js";
 import { computeTools, DATA_TOOLS, dataTools } from "../tools/catalog.js";
 import type { EvidenceStore } from "../tools/evidence-store.js";
 import { evidenceTool, ToolRegistry } from "../tools/index.js";
@@ -73,6 +73,7 @@ type EngineSettings = {
   team?: Team;
   /** A dated archive can supply some tools of a built-in agent, with its gaps reported. */
   partialArchiveAgents?: boolean;
+  archiveMacroKeys?: readonly string[];
   /** Whether a person is there to answer the main agent's questions (the terminal UI). */
   asks?: boolean;
 };
@@ -208,14 +209,15 @@ export function createEngine(settings: EngineSettings): Engine {
   // The main agent thinks: it gets that mode's sampling, and the server is told to think when it can be.
   const main: AgentSpec = {
     name: "main",
-    system: mainPrompt({
-      app: APP_NAME,
-      missing: missing.map((capability) => CAPABILITY_LABELS[capability]),
-      keyAdds:
-        Boolean(keyFix) &&
-        missing.length > 0 &&
-        missing.every((capability) => keyFix?.capabilities.has(capability)),
-    }),
+    system:
+      mainPrompt({
+        app: APP_NAME,
+        missing: missing.map((capability) => CAPABILITY_LABELS[capability]),
+        keyAdds:
+          Boolean(keyFix) &&
+          missing.length > 0 &&
+          missing.every((capability) => keyFix?.capabilities.has(capability)),
+      }) + archiveMacroGuide(settings.archiveMacroKeys),
     tools: tools.map((tool) => tool.name),
     // The question's limits are applied by the engine for each question.
     caps: { steps: limits.question.steps },
@@ -287,7 +289,7 @@ export function createEngine(settings: EngineSettings): Engine {
                 model.provider === "deepseek"
                   ? { ...model, client: budget(model.client) }
                   : name === "macro" && model.provider === "agy-cli"
-                    ? { ...model, client: boundedMacro(model.client) }
+                    ? { ...model, client: boundedMacro(model.client, settings.archiveMacroKeys) }
                     : model,
               ]),
             );
